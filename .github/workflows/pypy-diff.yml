@@ -19,6 +19,9 @@ jobs:
           - {python: "pypy3.12-v8.0.0", os: windows-latest, tag: pypy800-windows}
           - {python: "pypy3.12-v8.1.1", os: windows-latest, tag: pypy811-windows}
           - {python: "3.12", os: ubuntu-latest, tag: cpython312-linux}
+          - {python: "3.11", os: ubuntu-latest, tag: cpython311-linux}
+          - {python: "3.10", os: ubuntu-latest, tag: cpython310-linux}
+          - {python: "3.12", os: windows-latest, tag: cpython312-windows}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
