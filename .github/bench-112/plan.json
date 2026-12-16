@@ -1,11 +1,49 @@
 {
  "groups": [
   {
-   "name": "main-on-runner-seeds7-8",
+   "name": "smoke-clock-probe-2min",
+   "os": "ubuntu-latest",
    "python": "pypy3.12",
    "runs": [
     {
-     "tag": "p6:main_ci:8",
+     "tag": "smoke:probe:8",
+     "script": ".github/bench-112/clock_probe.py",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "2"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "smoke-windows-2min",
+   "os": "windows-latest",
+   "python": "pypy3.12-v8.0.0",
+   "runs": [
+    {
+     "tag": "smoke:win:8",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "2"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "win-pypy-latest-main-seeds7-8",
+   "os": "windows-latest",
+   "python": "pypy3.12",
+   "runs": [
+    {
+     "tag": "p6:main_win_latest:8",
      "args": [
       "--root",
       "main_tree",
@@ -16,7 +54,7 @@
      ]
     },
     {
-     "tag": "p6:main_ci:7",
+     "tag": "p6:main_win_latest:7",
      "args": [
       "--root",
       "main_tree",
@@ -25,6 +63,134 @@
       "--minutes",
       "180"
      ]
+    }
+   ]
+  },
+  {
+   "name": "win-pypy-8.0.0-main-seeds7-8",
+   "os": "windows-latest",
+   "python": "pypy3.12-v8.0.0",
+   "runs": [
+    {
+     "tag": "p6:main_win_800:8",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "180"
+     ]
+    },
+    {
+     "tag": "p6:main_win_800:7",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "7",
+      "--minutes",
+      "180"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "linux-pypy-8.0.0-main-seeds7-8",
+   "os": "ubuntu-latest",
+   "python": "pypy3.12-v8.0.0",
+   "runs": [
+    {
+     "tag": "p6:main_linux_800:8",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "180"
+     ]
+    },
+    {
+     "tag": "p6:main_linux_800:7",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "7",
+      "--minutes",
+      "180"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "linux-load-x4-main-seeds8-7-4-2",
+   "os": "ubuntu-latest",
+   "python": "pypy3.12",
+   "runs": [
+    {
+     "tag": "p6:main_load4:8",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "180"
+     ]
+    },
+    {
+     "tag": "p6:main_load4:7",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "7",
+      "--minutes",
+      "180"
+     ]
+    },
+    {
+     "tag": "p6:main_load4:4",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "4",
+      "--minutes",
+      "180"
+     ]
+    },
+    {
+     "tag": "p6:main_load4:2",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "2",
+      "--minutes",
+      "180"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "linux-clock-probe-main-seed8",
+   "os": "ubuntu-latest",
+   "python": "pypy3.12",
+   "runs": [
+    {
+     "tag": "p6:main_probe:8",
+     "args": [
+      "--root",
+      "main_tree",
+      "--seed",
+      "8",
+      "--minutes",
+      "180"
+     ],
+     "script": ".github/bench-112/clock_probe.py"
     }
    ]
   }

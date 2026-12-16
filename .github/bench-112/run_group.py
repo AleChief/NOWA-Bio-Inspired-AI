@@ -16,7 +16,7 @@ ROOT = HERE.parents[1]
 PLAN = json.loads((HERE / "plan.json").read_text(encoding="utf-8"))["groups"]
 
 if sys.argv[1] == "--matrix":
-    include = [{"idx": i, "name": g["name"], "python": g["python"]} for i, g in enumerate(PLAN)]
+    include = [{"idx": i, "name": g["name"], "python": g["python"], "os": g.get("os", "ubuntu-latest")} for i, g in enumerate(PLAN)]
     print("matrix=" + json.dumps({"include": include}))
     sys.exit(0)
 
@@ -26,17 +26,20 @@ try:
     cpu = next(ln.split(":", 1)[1].strip() for ln in open("/proc/cpuinfo") if ln.startswith("model name"))
 except (OSError, StopIteration):
     pass
-where = {"cpu": cpu, "nproc": os.cpu_count(), "python": platform.python_implementation() + " " + platform.python_version(),
+pypy = ".".join(map(str, sys.pypy_version_info[:3])) if hasattr(sys, "pypy_version_info") else ""
+where = {"cpu": cpu or platform.processor(), "nproc": os.cpu_count(), "system": platform.system(), "pypy": pypy,
+         "python": platform.python_implementation() + " " + platform.python_version(),
          "side_by_side": len(group["runs"]), "group": group["name"]}
 print("runner", json.dumps(where), flush=True)
 
-env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", BENCH_FAST="1")
+env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", BENCH_FAST="1", PYTHONHASHSEED="0")
 started = time.time()
 live = {}
 for n, run in enumerate(group["runs"]):
     out, err = open(f"out{n}.txt", "w+", encoding="utf-8"), open(f"err{n}.txt", "w+", encoding="utf-8")
-    proc = subprocess.Popen([sys.executable, str(ROOT / "tools" / "bench_issue_112_colony.py"), *run["args"]],
-                            stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, cwd=str(ROOT))
+    script = ROOT / run.get("script", "tools/bench_issue_112_colony.py")
+    proc = subprocess.Popen([sys.executable, str(script), *run["args"]], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                            env=dict(env, CLOCK_PROBE_OUT=f"clock_probe_{n}.json"), cwd=str(ROOT))
     live[n] = (run, proc, out, err)
     print("started", run["tag"], flush=True)
 

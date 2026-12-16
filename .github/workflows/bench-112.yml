@@ -19,7 +19,7 @@ jobs:
   run:
     needs: plan
     name: ${{ matrix.name }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 358
     strategy:
       fail-fast: false
@@ -40,5 +40,7 @@ jobs:
         if: always()
         with:
           name: rows-${{ matrix.name }}
-          path: rows.jsonl
+          path: |
+            rows.jsonl
+            clock_probe_*.json
           if-no-files-found: warn
