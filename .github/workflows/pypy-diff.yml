@@ -1,0 +1,33 @@
+name: pypy-diff
+
+# Temporary: outputs of interpreter primitives on two PyPy versions.
+on:
+  push:
+    branches: [ci/pypy-diff]
+
+jobs:
+  probe:
+    name: ${{ matrix.python }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "pypy3.12-v8.0.0", os: ubuntu-latest, tag: pypy800-linux}
+          - {python: "pypy3.12-v8.1.1", os: ubuntu-latest, tag: pypy811-linux}
+          - {python: "pypy3.12-v8.0.0", os: windows-latest, tag: pypy800-windows}
+          - {python: "pypy3.12-v8.1.1", os: windows-latest, tag: pypy811-windows}
+          - {python: "3.12", os: ubuntu-latest, tag: cpython312-linux}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python .github/pypy-diff/prim_probe.py prim_${{ matrix.tag }}.txt
+        env:
+          PYTHONHASHSEED: "0"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prim-${{ matrix.tag }}
+          path: prim_${{ matrix.tag }}.txt
