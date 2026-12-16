@@ -1,0 +1,40 @@
+name: bench-112
+
+# Trial of the long colony benches on hosted runners (issue #124). It starts on a push to this branch only;
+# the list of runs is .github/bench-112/plan.json.
+on:
+  push:
+    branches: [ci/bench-112]
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        run: python3 .github/bench-112/run_group.py --matrix >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run the group
+        timeout-minutes: 345
+        run: python .github/bench-112/run_group.py ${{ matrix.idx }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.name }}
+          path: rows.jsonl
+          if-no-files-found: warn
