@@ -1,209 +1,29 @@
 {
  "groups": [
   {
-   "name": "inert-seeds7-8",
+   "name": "main-on-runner-seeds7-8",
    "python": "pypy3.12",
    "runs": [
     {
-     "tag": "p6:inert:7",
+     "tag": "p6:main_ci:8",
      "args": [
-      "--seed",
-      "7",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    },
-    {
-     "tag": "p6:inert:8",
-     "args": [
+      "--root",
+      "main_tree",
       "--seed",
       "8",
       "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    }
-   ]
-  },
-  {
-   "name": "inert-seeds1-2",
-   "python": "pypy3.12",
-   "runs": [
-    {
-     "tag": "p6:inert:1",
-     "args": [
-      "--seed",
-      "1",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
+      "180"
      ]
     },
     {
-     "tag": "p6:inert:2",
+     "tag": "p6:main_ci:7",
      "args": [
+      "--root",
+      "main_tree",
       "--seed",
-      "2",
+      "7",
       "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    }
-   ]
-  },
-  {
-   "name": "inert-seeds3-4",
-   "python": "pypy3.12",
-   "runs": [
-    {
-     "tag": "p6:inert:3",
-     "args": [
-      "--seed",
-      "3",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    },
-    {
-     "tag": "p6:inert:4",
-     "args": [
-      "--seed",
-      "4",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    }
-   ]
-  },
-  {
-   "name": "inert-seeds5-6",
-   "python": "pypy3.12",
-   "runs": [
-    {
-     "tag": "p6:inert:5",
-     "args": [
-      "--seed",
-      "5",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
-     ]
-    },
-    {
-     "tag": "p6:inert:6",
-     "args": [
-      "--seed",
-      "6",
-      "--minutes",
-      "180",
-      "--cortex",
-      "strength_cap=none",
-      "--cortex",
-      "initial_strength=1.0",
-      "--cortex",
-      "evidence_cap=none",
-      "--cortex",
-      "idle_decay_per_night=0",
-      "--cortex",
-      "prune_strength=0",
-      "--cortex",
-      "capacity=off",
-      "--cortex",
-      "dopamine_boost_reactivated_only=0"
+      "180"
      ]
     }
    ]

@@ -26,6 +26,10 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 7a3b03048a2f2298f499e37b0c3d730079f9a341
+          path: main_tree
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
