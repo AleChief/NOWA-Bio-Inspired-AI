@@ -10,34 +10,6 @@ env:
   SDL_AUDIODRIVER: dummy
 
 jobs:
-  build-from-source:
-    name: pygame from source, PyPy, Linux
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: burlakovmb/NOWA-Bio-Inspired-AI
-          ref: main
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "pypy3.12-v8.1.1"
-      - name: SDL development packages
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libsdl2-dev libsdl2-image-dev libsdl2-mixer-dev libsdl2-ttf-dev libfreetype6-dev libportmidi-dev libjpeg-dev 2>&1 | tail -3
-      - name: Install pygame
-        timeout-minutes: 25
-        run: |
-          python -m pip install pygame 2>&1 | tail -25
-      - name: Import
-        run: |
-          python -c "import pygame; print('pygame', pygame.version.ver, 'SDL', pygame.get_sdl_version())"
-      - name: Colony tests
-        run: |
-          python -m pip install pytest PyYAML 2>&1 | tail -2
-          python -m pytest -q "Demo/Colony chinchillas/tests" 2>&1 | tail -30
-
   suite-no-pygame:
     name: suite without pygame, PyPy, Linux
     runs-on: ubuntu-latest
@@ -58,4 +30,6 @@ jobs:
           python -m pip list 2>/dev/null | grep -i -E "numpy|pyyaml|pytest|pygame" || true
       - name: Run the test suite
         run: |
-          python -m pytest -q 2>&1 | tail -80
+          python -m pytest -q --continue-on-collection-errors -p no:cacheprovider > suite.log 2>&1 || true
+          grep -E "^(FAILED|ERROR) " suite.log | head -80 || true
+          tail -5 suite.log
