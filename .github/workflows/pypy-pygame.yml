@@ -32,7 +32,8 @@ jobs:
       - name: Binary wheel on the index
         shell: bash
         continue-on-error: true
-        run: python -m pip download --only-binary=:all: --no-deps -d wheels "${{ matrix.pkg }}" 2>&1 | tail -5
+        run: |
+          python -m pip download --only-binary=:all: --no-deps -d wheels "${{ matrix.pkg }}" 2>&1 | tail -5
       - name: Install the package
         shell: bash
         timeout-minutes: 20
