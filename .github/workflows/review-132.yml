@@ -1,0 +1,43 @@
+name: review-132
+
+on:
+  push:
+    branches: [ci/review-132]
+
+jobs:
+  probe:
+    name: probe ${{ matrix.tree }} ${{ matrix.set }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [pr, main]
+        set: [issue, extra]
+        include:
+          - set: issue
+            genomes: "101,102,103,104,105,default"
+            streams: "A,B"
+          - set: extra
+            genomes: "201,202,203,204,205,206,207,208,209,210"
+            streams: "A,B"
+    env:
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: burlakovmb/NOWA-Bio-Inspired-AI
+          ref: ${{ matrix.tree == 'pr' && 'f8e1b0ccdc230af9a13fd64fef3d0014dfdcddc4' || 'a45e5ce147b6029f1cb8811de85e3ae85fadfe4f' }}
+          path: tree
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe
+        run: |
+          python -c "import sys; print(sys.version)"
+          python .github/review-132/probe117.py --root tree --genomes "${{ matrix.genomes }}" --streams "${{ matrix.streams }}" --out rows.jsonl 2>&1 | grep '^{'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rows-${{ matrix.tree }}-${{ matrix.set }}
+          path: rows.jsonl
