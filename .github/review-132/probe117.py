@@ -34,6 +34,7 @@ time.time = lambda: _clock[0]
 ROOT = Path(args.root).resolve()
 for p in (ROOT / "src", ROOT / "Demo" / "Virtual company" / "src"):
     sys.path.insert(0, str(p))
+OUT = Path(args.out).resolve() if args.out else None
 os.chdir(tempfile.mkdtemp(prefix="probe117_"))
 
 from agent_factory import AgentConfig, AgentFactory  # noqa: E402
@@ -144,7 +145,7 @@ def core_load(path, dest):
 
 
 def main():
-    out = open(args.out, "a", encoding="utf-8") if args.out else None
+    out = open(OUT, "a", encoding="utf-8") if OUT else None
     arms = [a for a in args.arms.split(",") if a]
     for tag in args.genomes.split(","):
         g = genome_of(tag)
@@ -193,6 +194,8 @@ def main():
                     "reward_O": o["reward"], "reward_arm": r["reward"],
                     "evasive_O": round(o["evasive"], 3), "evasive_arm": round(r["evasive"], 3),
                     "genes_off_after_load": pheno.get(arm),
+                    "level_diff_detail": (lambda ix: None if not ix else {"first": ix[0], "count": len(ix), "max_abs": [max(abs(a[t] - b[t]) for a, b in zip(o["levels"], r["levels"])) for t in range(3)]})(
+                        [i for i, (a, b) in enumerate(zip(o["levels"], r["levels"])) if a != b]),
                 }
                 print(json.dumps(row), flush=True)
                 if out:
