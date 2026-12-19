@@ -40,13 +40,15 @@ on:
         default: cpython
   pull_request:
     types: [labeled]
+  push:
+    branches: [ci/bench-124-trial]
 
 permissions:
   contents: read
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'bench'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -58,15 +60,15 @@ jobs:
       - uses: actions/checkout@v4
       - id: plan
         env:
-          BENCH_SUITE: ${{ github.event_name == 'pull_request' && 'short' || inputs.suite }}
-          BENCH_REF_A: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.ref_a }}
-          BENCH_REF_B: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || inputs.ref_b }}
-          BENCH_SEEDS: ${{ inputs.seeds }}
-          BENCH_ARMS: ${{ inputs.arms }}
-          BENCH_MINUTES: ${{ inputs.minutes }}
-          BENCH_RUNS_PER_JOB: ${{ inputs.runs_per_job }}
-          BENCH_MAX_JOBS: ${{ inputs.max_jobs }}
-          BENCH_INTERPRETER: ${{ inputs.interpreter }}
+          BENCH_SUITE: "short"
+          BENCH_REF_A: "7a3b03048a2f2298f499e37b0c3d730079f9a341"
+          BENCH_REF_B: "a3f1db10efadea0470bfa8000d43593c13d41c23"
+          BENCH_SEEDS: ""
+          BENCH_ARMS: ""
+          BENCH_MINUTES: "180"
+          BENCH_RUNS_PER_JOB: "2"
+          BENCH_MAX_JOBS: "20"
+          BENCH_INTERPRETER: "cpython"
         run: python3 tools/bench_ci.py plan
 
   run:
