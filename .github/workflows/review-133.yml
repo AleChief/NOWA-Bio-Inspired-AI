@@ -1,0 +1,35 @@
+name: review-133
+
+on:
+  push:
+    branches: [ci/review-133]
+
+jobs:
+  probe:
+    name: probe ${{ matrix.tree }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [pr, main]
+    env:
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: burlakovmb/NOWA-Bio-Inspired-AI
+          ref: ${{ matrix.tree == 'pr' && 'f0a8af4640b44aaa4d615cc81391c9aeecdc88f8' || 'a3f1db10efadea0470bfa8000d43593c13d41c23' }}
+          path: tree
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Probe
+        run: |
+          python -c "import sys; print(sys.version)"
+          python .github/review-133/probe115.py --root tree --tree ${{ matrix.tree }} --out out/rows.jsonl 2>&1 | grep '^ROW'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rows-${{ matrix.tree }}
+          path: out/rows.jsonl
