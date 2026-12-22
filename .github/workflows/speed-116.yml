@@ -1,0 +1,57 @@
+name: speed-116
+on:
+  push:
+    branches: [ci/learning-errors]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: core-1, paths: "tests/test_[a-e]*.py"}
+          - {part: core-2, paths: "tests/test_[f-i]*.py"}
+          - {part: core-3, paths: "tests/test_[j-z]*.py"}
+          - {part: colony, paths: "Demo/Colony?chinchillas"}
+          - {part: demos, paths: "tools Demo --ignore-glob=*Colony*"}
+    name: tests ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, ref: "79cd27035b561e234387381694bcd833cdbf42d0", persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PATHS: "${{ matrix.paths }}"}
+        run: |
+          IFS=$' '
+          python -m pytest -q $PATHS
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12.16"]
+        tree: [main, all]
+        seed: [1, 2]
+    name: ${{ matrix.python }} ${{ matrix.tree }} s${{ matrix.seed }} m60
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON('{"main":"7a8a79d89162eeba12c5d784e2e86f483c2e0dcb","all":"79cd27035b561e234387381694bcd833cdbf42d0"}')[matrix.tree] }}
+          path: tree
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - env: {PYTHONHASHSEED: "0"}
+        run: exec python .github/speed-116/timed.py tree ${{ matrix.seed }} 60 ${{ matrix.tree }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: row-${{ matrix.python }}-${{ matrix.tree }}-${{ matrix.seed }}-60
+          path: row.json
