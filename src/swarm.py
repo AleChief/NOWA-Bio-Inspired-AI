@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, Mapping, MutableMapping, Optional,
 
 from call_compat import accepts_call
 from ecology import EcologyLayer
+from error_guard import report_error
 from fitness import FitnessEvaluator, FitnessVector
 from mortality import BASE_LIFESPAN_STEPS
 from reproduction import (
@@ -433,7 +434,8 @@ class SwarmEnvironment:
         agent: Any,
         context_events: Sequence[str],
         incoming_signals: Sequence[SocialSignal],
-    ) -> float:
+    ) -> Optional[float]:
+        """The reward of this tick. None when ``reward_fn`` failed or gave None: unknown, not neutral."""
         fn = self.config.reward_fn
         if not callable(fn):
             return 0.0
@@ -445,14 +447,14 @@ class SwarmEnvironment:
             (agent,),
             (),
         )
-        for args in attempts:
-            try:
-                return _clamp(_safe_float(fn(*args), 0.0), -1.0, 1.0)
-            except TypeError:
-                continue
-            except Exception:
-                return 0.0
-        return 0.0
+        try:
+            # The first form that fits. When none does, the call raises its own TypeError.
+            args = next((form for form in attempts if accepts_call(fn, *form)), attempts[0])
+            reward = fn(*args)
+            return None if reward is None else _clamp(_safe_float(float(reward), 0.0), -1.0, 1.0)
+        except Exception:
+            report_error("Swarm reward", "the outcome of this tick for an agent")
+            return None
 
     def _invoke_agent_sleep(self, agent: Any, cycles: int = 1) -> None:
         sleep_fn = getattr(agent, "sleep", None)
@@ -469,15 +471,17 @@ class SwarmEnvironment:
         self,
         agent: Any,
         context_events: List[str],
-        reward: float,
+        reward: Optional[float],
     ) -> None:
         step_fn = getattr(agent, "step", None)
         if not callable(step_fn):
             return
-        if accepts_call(step_fn, context_events, reward=reward):
+        if reward is not None and accepts_call(step_fn, context_events, reward=reward):
             step_fn(context_events, reward=reward)
         elif accepts_call(step_fn, context_events):
             step_fn(context_events)
+        elif accepts_call(step_fn, context_events, reward=reward):
+            step_fn(context_events, reward=reward)
         else:
             step_fn()
 
