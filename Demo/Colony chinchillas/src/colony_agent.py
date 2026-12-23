@@ -115,6 +115,20 @@ HUNGER_ACCUMULATION_PER_S = 0.0035
 THIRST_ACCUMULATION_PER_S = 0.0045
 EAT_RELIEF = 0.48
 DRINK_RELIEF = 0.62
+# Full dust-bath bout. Same impulse units as groom_self (stress -0.05,
+# valence +0.05): a dedicated sand bath is a longer comfort bout, so the
+# integrated drop is larger, still on the same affect scale. Not a
+# biological measurement.
+DUST_BATH_CALMING_STRESS = -0.08
+DUST_BATH_CALMING_VALENCE = 0.06
+DUST_BATH_CALMING_INTENSITY = 0.35
+# Held actions whose bout clock starts only at the resource.
+HOLD_AT_RESOURCE_ACTIONS = frozenset({"eat", "drink", "dust_bath"})
+# Penalty-band hunger or thirst raises stress as a rate, including while
+# the animal is trying to drink from an empty waterer. The impulse is
+# stress_per_s * dt, so 1x and 5x reach the same axis at the same sim time.
+HUNGER_PENALTY_STRESS_PER_S = 0.035
+THIRST_PENALTY_STRESS_PER_S = 0.035
 MOUNT_DISPLAY_INITIATOR_MIN_AFFINITY = 0.22
 MOUNT_DISPLAY_ACCEPT_MIN_AFFINITY = 0.18
 MOUNT_DISPLAY_ESTRUS_MIN_VALUE = 0.35
@@ -523,6 +537,21 @@ class ChinchillaAgent(Agent):
         self._hold_end_reason: str | None = None
         self._suppress_hold_impulses: bool = False
         self._sim_step_dt: float = 0.0
+        self._in_sim_step: bool = False
+        # Sampled once per held bout. Eat/drink relief and groom/rest/dust_bath
+        # calming integrate against this duration so 1x and 10x deliver the same total.
+        self._hold_bout_duration_s: float | None = None
+        self._hold_bout_action: str | None = None
+        self._hold_bout_elapsed_s: float = 0.0
+        self._hold_rate_fraction: float | None = None
+        # Set when a penalty-band need wakes the animal. A rate meal can dip
+        # hunger just under 0.60 on the next slice; sleep must stay closed
+        # until the need is back under availability, or the bout flickers.
+        self._wake_for_meal: bool = False
+        # True after a successful bite or sip in the current metabolism second.
+        # Penalty-band stress stays off while the animal is actually eating
+        # or drinking, and stays on when the bowl or waterer is empty.
+        self._meal_relieved_this_second: bool = False
         self._exclusive_offer_this_tick: bool = False
         # Duration samples stay off the per-tick motor generator so a finer
         # dt does not reshuffle the next bout length. Only ``rng_seed`` seeds
@@ -678,11 +707,14 @@ class ChinchillaAgent(Agent):
         curiosity: float = 0.0,
         trust: float = 0.0,
         intensity: float = 0.5,
+        allow_during_hold: bool = False,
     ) -> None:
         """Apply affective impulse via NOWA AffectiveSpace."""
         # A held bout already applied its impulse on the decision tick.
         # Later ticks keep the motor pattern without stacking the impulse.
-        if getattr(self, "_suppress_hold_impulses", False):
+        # Rate-based groom/rest calming sets allow_during_hold and scales
+        # the nominal impulse by dt / bout duration instead.
+        if getattr(self, "_suppress_hold_impulses", False) and not allow_during_hold:
             return
         try:
             scale = _clamp(float(intensity), 0.0, 2.0)
@@ -747,9 +779,20 @@ class ChinchillaAgent(Agent):
         those bands yield too. A band does not cut the action that relieves it.
         Thirst spends energy faster than hunger, so when both bands are open
         the hold that stays is drink.
+
+        A held drink delivers thirst relief across the bout. One slice can
+        drop thirst just under 0.58 while hunger is still above 0.60. Yielding
+        to hunger on that tick starts an eat, thirst crosses 0.58 again, and
+        the animal walks between the bowls without finishing either bout.
+        The drink hold stays while thirst is still above availability.
         """
         hunger_hot = hunger > threshold or hunger >= HUNGER_NEED_THRESHOLD
         thirst_hot = thirst > threshold or thirst >= THIRST_NEED_THRESHOLD
+        if self._wake_for_meal and current not in {"eat", "drink", "sleep"}:
+            if self._needs_drink_action():
+                return "drive:thirst"
+            if self._needs_eat_action():
+                return "drive:hunger"
         if thirst_hot and hunger_hot:
             if current == "drink":
                 return None
@@ -757,6 +800,12 @@ class ChinchillaAgent(Agent):
         if thirst_hot and current != "drink":
             return "drive:thirst"
         if hunger_hot and current != "eat":
+            if (
+                current == "drink"
+                and self.action_hold
+                and thirst >= THIRST_AVAILABILITY_THRESHOLD
+            ):
+                return None
             return "drive:hunger"
         return None
 
@@ -811,19 +860,200 @@ class ChinchillaAgent(Agent):
         self._advance_autonomous_body(dt)
         self._age_step(dt)
 
+    def _clear_hold_bout_rate(self) -> None:
+        self._hold_bout_duration_s = None
+        self._hold_bout_action = None
+        self._hold_bout_elapsed_s = 0.0
+        self._hold_rate_fraction = None
+
+    def _ensure_hold_bout_duration(self, action: str) -> float:
+        """Sample the bout length once and reuse it on later hold ticks."""
+        name = str(action or "")
+        stored = self._hold_bout_duration_s
+        if (
+            stored is not None
+            and self._hold_bout_action == name
+            and float(stored) > 0.0
+        ):
+            return float(stored)
+        sampled = float(sample_action_duration(name, self._duration_rng))
+        if not math.isfinite(sampled) or sampled <= 0.0:
+            sampled = 1.0
+        self._hold_bout_duration_s = sampled
+        self._hold_bout_action = name
+        self._hold_bout_elapsed_s = 0.0
+        return sampled
+
+    def _at_meal_resource(self, action: str) -> bool:
+        """True when eat, drink, or dust_bath can use the resource underfoot."""
+        if action == "drink":
+            return str(self.position) == "waterer"
+        if action == "eat":
+            return self._food_source_here() is not None
+        if action == "dust_bath":
+            if str(self.position) != "dustbath":
+                return False
+            if self.resources is None:
+                return True
+            return self.resources.dustbath_lock == self.agent_id
+        return False
+
+    def _dustbath_lock_blocks_visit(self) -> bool:
+        """True when another animal holds the exclusive dustbath lock."""
+        if self.resources is None:
+            return False
+        owner = self.resources.dustbath_lock
+        return owner not in (None, self.agent_id)
+
+    def _leisure_zones(self, zones: list[str]) -> list[str]:
+        """Drop dustbath from a casual visit while another animal is bathing."""
+        if "dustbath" not in zones or not self._dustbath_lock_blocks_visit():
+            return list(zones)
+        filtered = [zone for zone in zones if zone != "dustbath"]
+        return filtered or list(zones)
+
+    def _random_move_zones(self, zones: list[str]) -> list[str]:
+        """Drop a busy dustbath from a random step. Stay put if nothing else remains."""
+        if not self._dustbath_lock_blocks_visit():
+            return list(zones)
+        return [zone for zone in zones if zone != "dustbath"]
+
+    def _abandon_busy_dustbath(self) -> None:
+        """Leave a tray another animal holds, matching the wheel fallback."""
+        moved = self._move_towards_any(
+            ["floor", "house", "corner"],
+            force=True,
+            allow_random_neighbor=True,
+            relocate_within_targets=True,
+        )
+        if not moved:
+            self._maybe_move_position(force=True)
+        self.current_action = "explore"
+        self._clear_travel_goal()
+        if self._hold_bout_action == "dust_bath":
+            self._clear_hold_bout_rate()
+
+    def _evict_dustbath_visitors(self) -> None:
+        """Step other animals off the tray once this agent owns the lock."""
+        for other in list(self.colony or []):
+            if other is self or str(getattr(other, "agent_id", "")) == str(self.agent_id):
+                continue
+            if str(getattr(other, "position", "")) != "dustbath":
+                continue
+            if str(getattr(other, "current_action", "")) == "dust_bath":
+                leave = getattr(other, "_abandon_busy_dustbath", None)
+                if callable(leave):
+                    leave()
+                    continue
+            setter = getattr(other, "_set_position", None)
+            if callable(setter):
+                setter("floor")
+
+    def _release_exclusive_locks(self) -> None:
+        self._release_resource("wheel")
+        self._release_resource("dustbath")
+        self._wheel_run_started_at = None
+
+    def _stationary_hold_in_progress(self) -> bool:
+        """True when a held meal or dust bath is underway at its resource."""
+        action = str(self.current_action or "")
+        return bool(
+            self.action_hold
+            and action in HOLD_AT_RESOURCE_ACTIONS
+            and self._at_meal_resource(action)
+        )
+
+    def _begin_hold_rate_tick(self, action: str) -> None:
+        """Credit this sim_step's dt against the held bout, clamped to the end.
+
+        ``ACTION_HOLD=False``, and a direct ``_interpret_action`` call outside
+        ``sim_step``, leave ``_hold_rate_fraction`` unset so the caller keeps
+        the historical one-shot bite or impulse.
+
+        Eat, drink, and dust_bath credit time only at the bowl, the waterer,
+        or the dustbath lock. A walk there does not spend the sampled bout,
+        and the arrival tick does.
+        """
+        self._hold_rate_fraction = None
+        if not self.action_hold or not self._in_sim_step:
+            return
+        try:
+            dt = float(self._sim_step_dt)
+        except (TypeError, ValueError):
+            return
+        if not math.isfinite(dt) or dt <= 0.0:
+            return
+        duration = self._ensure_hold_bout_duration(action)
+        if action in HOLD_AT_RESOURCE_ACTIONS and not self._at_meal_resource(action):
+            self._hold_rate_fraction = 0.0
+            return
+        elapsed = max(0.0, float(self._hold_bout_elapsed_s))
+        remaining = max(0.0, duration - elapsed)
+        slice_dt = min(dt, remaining)
+        self._hold_bout_elapsed_s = elapsed + slice_dt
+        self._hold_rate_fraction = 0.0 if duration <= 1e-12 else (slice_dt / duration)
+
+    def _hold_consumption_scale(self) -> float:
+        fraction = self._hold_rate_fraction
+        if fraction is None:
+            return 1.0
+        return max(0.0, float(fraction))
+
+    def _apply_bout_calming(
+        self,
+        *,
+        stress: float = 0.0,
+        valence: float = 0.0,
+        intensity: float,
+    ) -> None:
+        """One-shot calming, or the dt slice of that impulse during a hold."""
+        fraction = self._hold_rate_fraction
+        if fraction is None:
+            self._apply_affect_impulse(
+                stress=stress,
+                valence=valence,
+                intensity=intensity,
+            )
+            return
+        if fraction <= 0.0:
+            return
+        self._apply_affect_impulse(
+            stress=stress * fraction,
+            valence=valence * fraction,
+            intensity=intensity,
+            allow_during_hold=True,
+        )
+
     def _finish_action_hold(self, *, interrupted: bool) -> None:
         """One transition for a bout that ended or was interrupted."""
         commit = self._hold_commit
+        held_action = ""
+        if isinstance(commit, dict):
+            held_action = str(commit.get("action") or "")
+        elif self._hold_bout_action:
+            held_action = str(self._hold_bout_action)
         self._hold_commit = None
         self._action_hold_s = 0.0
+        self._clear_hold_bout_rate()
+        if held_action == "dust_bath":
+            self._release_resource("dustbath")
         self._hold_end_reason = "interrupted" if interrupted else "completed"
         if not isinstance(commit, dict):
             self._hold_reward_sum = 0.0
             self._hold_reward_n = 0
             return
-        # Sum of the bout, clamped. A mean washes out a one-tick relief
-        # across a long eat or drink. One transition still closes the bout.
-        reward = max(-1.0, min(1.0, float(self._hold_reward_sum)))
+        # Score the bout from its opening physiology to the close. Summing
+        # per-tick rewards made a long eat look worse than a one-tick meal,
+        # because the hunger penalty accrued on every slice of the hold.
+        before = commit.get("before")
+        if isinstance(before, dict):
+            reward = self._compute_reward(
+                before=before,
+                executed_action=str(commit.get("action") or "idle"),
+            )
+        else:
+            reward = float(self._hold_reward_sum)
+        reward = max(-1.0, min(1.0, float(reward)))
         self._hold_reward_sum = 0.0
         self._hold_reward_n = 0
         decided = commit.get("decided")
@@ -878,15 +1108,31 @@ class ChinchillaAgent(Agent):
 
         held_now = str((self._hold_commit or {}).get("action") or self.current_action or "")
         # Need sleep owns the body from onset 0.70 until Process S reaches
-        # 0.49. A hold on eat, drink, or rest ends here; the next tick opens
-        # the sleep bout. Returning through the interrupt path keeps the
-        # hold-end reason visible to the action-hold tests.
-        sleep_breaks_hold = self._need_sleep_requires_bout() and held_now != "sleep"
+        # 0.49. Rest and other holds yield so the bout can open. An eat or
+        # drink hold finishes its sampled bout first. A rate meal that sleep
+        # cuts as soon as hunger dips under the penalty line never delivers
+        # the bout relief, and the animal walks back to the bowl.
+        # An eat or drink hold finishes its sampled bout. Sleep cuts every
+        # other hold so the night can open on the next tick.
+        traveling_meal = (
+            held_now in HOLD_AT_RESOURCE_ACTIONS
+            and not self._at_meal_resource(held_now)
+        )
+        walking_meal = traveling_meal and self._travel_action == held_now
+        # A meal already at the bowl finishes first. A walk that has not
+        # arrived still yields to sleep, and a walk past the travel timeout
+        # ends so the next decision can run.
+        sleep_breaks_hold = self._need_sleep_requires_bout() and (
+            held_now not in {"sleep", "eat", "drink", "dust_bath"} or traveling_meal
+        )
+        travel_expired = walking_meal and self._travel_timed_out()
         interrupt_reason = self._hold_interrupt_reason(context_events)
-        interrupted = sleep_breaks_hold or self._sleep_hold_broken() or (
+        interrupted = sleep_breaks_hold or travel_expired or self._sleep_hold_broken() or (
             interrupt_reason is not None
         )
         if interrupted:
+            if traveling_meal and (sleep_breaks_hold or travel_expired):
+                self._clear_travel_goal()
             self._action_hold_s = 0.0
             self._exclusive_action_timer = 0.0
             # The interrupt tick does not replay the held motor action, so a
@@ -903,15 +1149,37 @@ class ChinchillaAgent(Agent):
                 self._finish_action_hold(interrupted=True)
             else:
                 self._hold_end_reason = "interrupted"
+            # A walk that yields to sleep still owes this tick the sleep
+            # decision. A timed-out walk ends here with the goal cleared,
+            # and the next tick chooses again.
+            if traveling_meal and sleep_breaks_hold:
+                return False
             return True
 
-        if brain and not was_social:
+        held_before = str((self._hold_commit or {}).get("action") or "")
+        meal_traveling = (
+            held_before in HOLD_AT_RESOURCE_ACTIONS
+            and self._hold_bout_duration_s is not None
+            and self._travel_action == held_before
+            and not self._at_meal_resource(held_before)
+        )
+        if brain and not was_social and not meal_traveling:
             self._action_hold_s = max(0.0, float(self._action_hold_s) - float(dt))
         self._run_open_hold_body(dt, host_dt, motor=True)
         if self._hold_commit is None:
             return True
 
         held = str(self._hold_commit.get("action") or "")
+        # The walk does not spend the sampled meal. The first tick on the
+        # bowl or waterer sets the hold to the uneaten remainder.
+        if (
+            held in HOLD_AT_RESOURCE_ACTIONS
+            and self._hold_bout_duration_s is not None
+            and self._at_meal_resource(held)
+        ):
+            elapsed = max(0.0, float(self._hold_bout_elapsed_s))
+            meal_left = max(0.0, float(self._hold_bout_duration_s) - elapsed)
+            self._action_hold_s = max(float(self._action_hold_s), meal_left)
         if (
             self._exclusive_action_timer > 0.0
             and held
@@ -978,11 +1246,13 @@ class ChinchillaAgent(Agent):
         self._hold_started_at = float(self.sim_time) - float(dt)
         self._hold_reward_sum = float(reward)
         self._hold_reward_n = 1
+        before = getattr(self, "_hold_open_before", None)
         self._hold_commit = {
             "action": visible,
             "decided": decided_action,
             "overridden": bool(overridden) or visible != str(executed or ""),
             "source": source,
+            "before": dict(before) if isinstance(before, dict) else None,
             "context": list(context_events or []),
             "novelty": float(novelty),
             "conflict": float(conflict),
@@ -997,8 +1267,23 @@ class ChinchillaAgent(Agent):
             if self._exclusive_action_timer <= 0.0:
                 self._finish_action_hold(interrupted=False)
             return
-        sampled = sample_action_duration(visible, self._duration_rng)
-        remaining = float(sampled) - float(dt)
+        if (
+            self._hold_bout_duration_s is not None
+            and self._hold_bout_action == visible
+        ):
+            sampled = float(self._hold_bout_duration_s)
+        else:
+            sampled = sample_action_duration(visible, self._duration_rng)
+            self._hold_bout_duration_s = float(sampled)
+            self._hold_bout_action = visible
+            self._hold_bout_elapsed_s = min(float(dt), float(sampled))
+        if visible in HOLD_AT_RESOURCE_ACTIONS and float(self._hold_bout_elapsed_s) <= 0.0:
+            # Still walking. The sampled bout starts when the animal arrives.
+            remaining = float(sampled)
+        elif visible in HOLD_AT_RESOURCE_ACTIONS:
+            remaining = float(sampled) - float(self._hold_bout_elapsed_s)
+        else:
+            remaining = float(sampled) - float(dt)
         if remaining <= 1e-9:
             self._action_hold_s = 0.0
             self._finish_action_hold(interrupted=False)
@@ -1027,6 +1312,9 @@ class ChinchillaAgent(Agent):
             "hold_reward_sum": float(self._hold_reward_sum),
             "hold_reward_n": int(self._hold_reward_n),
             "hold_started_at": self._hold_started_at,
+            "hold_bout_duration_s": self._hold_bout_duration_s,
+            "hold_bout_action": self._hold_bout_action,
+            "hold_bout_elapsed_s": float(self._hold_bout_elapsed_s),
             "hold_commit": None
             if commit is None
             else {
@@ -1050,6 +1338,7 @@ class ChinchillaAgent(Agent):
         self._hold_reward_n = 0
         self._hold_started_at = None
         self._hold_end_reason = None
+        self._clear_hold_bout_rate()
         if not isinstance(payload, dict) or "action_hold_s" not in payload:
             return
         try:
@@ -1072,6 +1361,27 @@ class ChinchillaAgent(Agent):
             self._hold_started_at = None if started is None else float(started)
         except (TypeError, ValueError):
             self._hold_started_at = None
+        duration_raw = payload.get("hold_bout_duration_s")
+        try:
+            duration = None if duration_raw is None else float(duration_raw)
+        except (TypeError, ValueError):
+            duration = None
+        if duration is not None and math.isfinite(duration) and duration > 0.0:
+            self._hold_bout_duration_s = duration
+            action_raw = payload.get("hold_bout_action")
+            self._hold_bout_action = None if action_raw is None else str(action_raw)
+            try:
+                elapsed = float(payload.get("hold_bout_elapsed_s", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                elapsed = 0.0
+            if not math.isfinite(elapsed) or elapsed < 0.0:
+                elapsed = 0.0
+            self._hold_bout_elapsed_s = min(duration, elapsed)
+        elif remaining > 0.0 and self._hold_started_at is not None:
+            elapsed = max(0.0, float(self.sim_time) - float(self._hold_started_at))
+            self._hold_bout_duration_s = elapsed + remaining
+            self._hold_bout_action = str(self.current_action or "")
+            self._hold_bout_elapsed_s = elapsed
         raw = payload.get("hold_commit")
         if isinstance(raw, dict):
             decided = raw.get("decided")
@@ -1114,6 +1424,14 @@ class ChinchillaAgent(Agent):
             pending["step_elapsed"] = 0.0
 
     def sim_step(self, dt: float) -> None:
+        self._in_sim_step = True
+        try:
+            self._sim_step_body(dt)
+        finally:
+            self._in_sim_step = False
+            self._hold_rate_fraction = None
+
+    def _sim_step_body(self, dt: float) -> None:
         self.sim_time += dt
         self._sim_step_dt = float(dt)
         self._exclusive_offer_this_tick = False
@@ -1127,6 +1445,16 @@ class ChinchillaAgent(Agent):
             self.is_sleeping or self._sleep_entered_by_need
         ):
             self._wake_from_sleep()
+            # A held sleep bout would otherwise replay sleep on this tick
+            # and put the animal back down before it can eat or drink.
+            held = ""
+            if isinstance(self._hold_commit, dict):
+                held = str(self._hold_commit.get("action") or "")
+            if held == "sleep" or self.current_action == "sleep":
+                self._action_hold_s = 0.0
+                if self._hold_commit is not None:
+                    self._finish_action_hold(interrupted=True)
+                self.current_action = "rest"
 
         self._perceive()
         # A need-sleep tick must not also accumulate waking pressure. At
@@ -1204,6 +1532,7 @@ class ChinchillaAgent(Agent):
                 context_events,
             )
         before = self._physiology_snapshot()
+        self._hold_open_before = dict(before)
         if self.resources is None:
             water_before = pellets_before = hay_before = None
         else:
@@ -1245,6 +1574,12 @@ class ChinchillaAgent(Agent):
             intensity=intensity,
             commit_affect=commit_affect,
         )
+        if (
+            self.is_sleeping
+            and isinstance(self._hold_commit, dict)
+            and str(self._hold_commit.get("action") or "") == "dust_bath"
+        ):
+            self._finish_action_hold(interrupted=True)
         self._resource_metabolism_step(dt)
         self._apply_unmet_need_cost(dt)
 
@@ -1289,6 +1624,10 @@ class ChinchillaAgent(Agent):
             events.append("high_stress")
         if self.boredom > 0.6:
             events.append("bored")
+
+        dustbath_free = self.resources is None or self.resources.dustbath_lock is None
+        if dustbath_free:
+            events.append("env:dustbath_available")
 
         hunger_value = _clamp(self.hunger, 0.0, 1.0)
         if hunger_value >= HUNGER_CRITICAL_THRESHOLD:
@@ -1477,14 +1816,36 @@ class ChinchillaAgent(Agent):
             cost += UNMET_HUNGER_ENERGY_PER_S * safe_dt
         if _clamp(self.thirst, 0.0, 1.0) >= THIRST_NEED_THRESHOLD and self.current_action != "drink":
             cost += UNMET_THIRST_ENERGY_PER_S * safe_dt
+        # A rate meal lasts tens of seconds. Charging the sleep cost for that
+        # whole bout exhausts the animal before the bout can end and the
+        # night can open. Hunger and thirst costs still apply.
         if (
             self._needs_sleep_action()
-            and self.current_action != "sleep"
+            and self.current_action not in {"sleep", "eat", "drink"}
             and not self.is_sleeping
         ):
             cost += UNMET_SLEEP_ENERGY_PER_S * safe_dt
         if cost > 0.0:
             self.energy = max(0.0, float(self.energy) - cost)
+
+    def _apply_penalty_band_stress(self) -> None:
+        """One metabolism second of penalty-band hunger or thirst raises stress.
+
+        Called from ``_apply_metabolism_second``, which already runs once per
+        simulated second, so 1x and 5x see the same impulse train.
+        """
+        if self.mortality_system.is_dead():
+            return
+        if self._meal_relieved_this_second:
+            self._meal_relieved_this_second = False
+            return
+        stress = 0.0
+        if _clamp(self.hunger, 0.0, 1.0) >= HUNGER_NEED_THRESHOLD:
+            stress += HUNGER_PENALTY_STRESS_PER_S
+        if _clamp(self.thirst, 0.0, 1.0) >= THIRST_NEED_THRESHOLD:
+            stress += THIRST_PENALTY_STRESS_PER_S
+        if stress > 0.0:
+            self._apply_affect_impulse(stress=stress, intensity=1.0)
 
     def _resolve_executed_action(
         self,
@@ -1582,7 +1943,7 @@ class ChinchillaAgent(Agent):
                     f"homeostatic:travel_{self._travel_action}",
                 )
 
-        if action in {"eat", "drink"} and not self._at_consumption_goal(action):
+        if action in HOLD_AT_RESOURCE_ACTIONS and not self._at_consumption_goal(action):
             if self._begin_travel(action):
                 return action, True, f"homeostatic:travel_{action}"
         return action, overridden, source
@@ -1605,6 +1966,14 @@ class ChinchillaAgent(Agent):
             return "drink"
         if hunger > threshold or hunger >= HUNGER_NEED_THRESHOLD:
             return "eat"
+        # A penalty wake stays open until availability. Keep serving that
+        # meal; otherwise the animal socializes or runs the wheel while
+        # sleep stays closed and the unmet-sleep cost drains energy.
+        if self._wake_for_meal:
+            if self._needs_drink_action():
+                return "drink"
+            if self._needs_eat_action():
+                return "eat"
         return None
 
     def _reflex_matched_only(
@@ -1659,6 +2028,8 @@ class ChinchillaAgent(Agent):
         """True when this tick can bite without walking further."""
         if action == "drink":
             return str(self.position) == "waterer"
+        if action == "dust_bath":
+            return str(self.position) == "dustbath"
         if action != "eat":
             return False
         here = self._food_source_here()
@@ -1668,6 +2039,8 @@ class ChinchillaAgent(Agent):
         """Remember a walk. False when eat has no bowl left to walk to."""
         if action == "drink":
             target: str | None = "waterer"
+        elif action == "dust_bath":
+            target = "dustbath"
         elif action == "eat":
             target = self._eat_travel_zone()
             if target is None and self._at_consumption_goal("eat"):
@@ -1685,6 +2058,9 @@ class ChinchillaAgent(Agent):
         """Eat aim follows the bowls. A dry pair ends the walk after this bite attempt."""
         if self._travel_action == "drink":
             self._travel_target = "waterer"
+            return
+        if self._travel_action == "dust_bath":
+            self._travel_target = "dustbath"
             return
         if self._travel_action != "eat":
             return
@@ -1726,6 +2102,8 @@ class ChinchillaAgent(Agent):
             if float(self.resources.water) <= 0.02:
                 return True
             return self.physiology_as_policy and not self._needs_drink_action()
+        if action == "dust_bath":
+            return self._dustbath_lock_blocks_visit()
         if action != "eat":
             return False
         if self._food_stock("food_pellets") <= 0.05 and self._food_stock("hay") <= 0.05:
@@ -1742,6 +2120,10 @@ class ChinchillaAgent(Agent):
         """End the walk after one portion, or when a bite here is impossible."""
         action = self._travel_action
         if action is None or executed != action or self.resources is None:
+            return
+        if action == "dust_bath":
+            if str(self.position) == "dustbath":
+                self._clear_travel_goal()
             return
         if water_before is None or pellets_before is None or hay_before is None:
             return
@@ -2025,10 +2407,21 @@ class ChinchillaAgent(Agent):
         """
         thirst = _clamp(self.thirst, 0.0, 1.0)
         hunger = _clamp(self.hunger, 0.0, 1.0)
-        if thirst < THIRST_NEED_THRESHOLD and hunger < HUNGER_NEED_THRESHOLD:
-            return False
         wake = _clamp(float(self.wakefulness.wakefulness), 0.0, 1.0)
-        return wake < SLEEP_CRITICAL_THRESHOLD
+        penalty = thirst >= THIRST_NEED_THRESHOLD or hunger >= HUNGER_NEED_THRESHOLD
+        if penalty and wake < SLEEP_CRITICAL_THRESHOLD:
+            self._wake_for_meal = True
+            return True
+        if not self._wake_for_meal:
+            return False
+        # Critical Process S outranks the unfinished meal.
+        if wake >= SLEEP_CRITICAL_THRESHOLD:
+            self._wake_for_meal = False
+            return False
+        if (not self._needs_eat_action()) and (not self._needs_drink_action()):
+            self._wake_for_meal = False
+            return False
+        return True
 
     def _wake_from_sleep(self) -> None:
         self.is_sleeping = False
@@ -2135,6 +2528,14 @@ class ChinchillaAgent(Agent):
                 self._wake_from_sleep()
             return
 
+        # The meal hold stays open through sleep onset. Opening the bout on
+        # this tick sets is_sleeping, and the next eat or drink tick clears
+        # it, which records a one-tick sleep bout.
+        if str(self.current_action or "") in {"eat", "drink"}:
+            if self.is_sleeping:
+                self.is_sleeping = False
+            return
+
         wake = _clamp(float(self.wakefulness.wakefulness), 0.0, 1.0)
         at_onset = wake >= SLEEP_WAKEFULNESS_THRESHOLD
         if at_onset:
@@ -2149,6 +2550,11 @@ class ChinchillaAgent(Agent):
             return
 
         self.is_sleeping = True
+        self._release_exclusive_locks()
+        # Need-sleep already owns the body. A dust_bath hold would otherwise
+        # stay committed for this onset tick after the lock is free.
+        if isinstance(self._hold_commit, dict) and str(self._hold_commit.get("action") or "") == "dust_bath":
+            self._finish_action_hold(interrupted=True)
         sleep_duration_s = self._sleep_recovery_duration_s(dt)
         try:
             self.wakefulness.update_sleeping(elapsed_seconds=sleep_duration_s)
@@ -2255,18 +2661,28 @@ class ChinchillaAgent(Agent):
         if action != "run_wheel":
             self._release_resource("wheel")
             self._wheel_run_started_at = None
+        if action != "dust_bath":
+            self._release_resource("dustbath")
 
         if action == "eat":
-            # Move first. A step that lands on the bowl feeds in this same
-            # tick. Food is not taken, and hunger does not fall, until then.
+            # Sample before the walk so the duration RNG matches the old
+            # order. Move next: a step that lands on the bowl feeds in this
+            # same tick. The rate clock starts only after that step, so
+            # travel ticks do not spend the sampled meal.
+            if self.action_hold and self._in_sim_step:
+                self._ensure_hold_bout_duration("eat")
             travel = self._eat_travel_zone()
             if travel is not None and self.position != travel:
                 self._move_towards_any([travel])
+            self._begin_hold_rate_tick("eat")
             self._try_acquire_resource("food_pellets")
         elif action == "drink":
             # The waterer is the only drink. bowl_hay is just the graph hop.
+            if self.action_hold and self._in_sim_step:
+                self._ensure_hold_bout_duration("drink")
             if self.position != "waterer":
                 self._move_towards_any(["waterer"])
+            self._begin_hold_rate_tick("drink")
             if self.position == "waterer":
                 self._try_acquire_resource("water")
         elif action == "run_wheel":
@@ -2307,13 +2723,44 @@ class ChinchillaAgent(Agent):
             self._maybe_move_position()
         elif action == "sleep":
             self.is_sleeping = True
+            self._release_exclusive_locks()
             if not was_sleeping:
                 self._move_towards_any(["house", "shelf_lower", "shelf_mid"], force=True)
+        elif action == "dust_bath":
+            # ACTION_HOLD=False keeps a one-shot impulse at the tray.
+            # A held bout spreads DUST_BATH_CALMING_* across dt at the lock.
+            # A busy lock follows the wheel: frustration, step away, drop the bout.
+            if self._dustbath_lock_blocks_visit():
+                if self.resources is not None:
+                    self._try_acquire_resource("dustbath")
+                self._abandon_busy_dustbath()
+            else:
+                if self.action_hold and self._in_sim_step:
+                    self._ensure_hold_bout_duration("dust_bath")
+                if self.position != "dustbath":
+                    self._move_towards_any(["dustbath"])
+                acquired = False
+                if str(self.position) == "dustbath":
+                    acquired = True if self.resources is None else self._try_acquire_resource("dustbath")
+                if acquired:
+                    self._evict_dustbath_visitors()
+                    self._begin_hold_rate_tick("dust_bath")
+                    self._apply_bout_calming(
+                        stress=DUST_BATH_CALMING_STRESS,
+                        valence=DUST_BATH_CALMING_VALENCE,
+                        intensity=DUST_BATH_CALMING_INTENSITY,
+                    )
+                elif str(self.position) == "dustbath":
+                    # Arrived, but the lock was taken on this tick.
+                    self._abandon_busy_dustbath()
         elif action == "groom_self":
-            self._apply_affect_impulse(stress=-0.05, valence=0.05, intensity=0.3)
+            # ACTION_HOLD=False keeps the historical one-shot impulse.
+            # A held bout spreads stress=-0.05, valence=+0.05 across dt.
+            self._begin_hold_rate_tick("groom_self")
+            self._apply_bout_calming(stress=-0.05, valence=0.05, intensity=0.3)
             if self._rng.random() < 0.3:
                 self._move_towards_any(
-                    ["floor", "house", "dustbath"],
+                    self._leisure_zones(["floor", "house", "dustbath"]),
                     relocate_within_targets=True,
                 )
         elif action == "socialize":
@@ -2322,13 +2769,23 @@ class ChinchillaAgent(Agent):
             self.is_sleeping = False
             mate = self._find_agent_by_id(self._current_mate_id)
             if mate is not None:
+                # A partner on a tray another animal holds is not a landing
+                # zone. Walk toward that zone, but the directed hop and the
+                # adjacent snap both refuse a busy dustbath.
+                mate_on_busy_tray = (
+                    str(mate.position) == "dustbath" and self._dustbath_lock_blocks_visit()
+                )
                 if self.position != mate.position:
                     moved = self._move_towards_any(
                         [mate.position],
                         force=True,
                         allow_random_neighbor=True,
                     )
-                    if (not moved) and (self.position in ADJACENT_ZONES.get(mate.position, set())):
+                    if (
+                        (not moved)
+                        and (not mate_on_busy_tray)
+                        and (self.position in ADJACENT_ZONES.get(mate.position, set()))
+                    ):
                         self._set_position(mate.position)
             else:
                 self._move_towards_any(
@@ -2338,15 +2795,18 @@ class ChinchillaAgent(Agent):
         elif action == "play":
             self._apply_affect_impulse(curiosity=0.1, arousal=0.1, intensity=0.3)
             self._move_towards_any(
-                ["toy", "dustbath", "floor", "object"],
+                self._leisure_zones(["toy", "dustbath", "floor", "object"]),
                 relocate_within_targets=True,
             )
         elif action == "rest":
             self.is_sleeping = False
-            self._apply_affect_impulse(stress=-0.03, intensity=0.2)
+            # ACTION_HOLD=False keeps the historical one-shot impulse.
+            # A held bout spreads stress=-0.03 across dt.
+            self._begin_hold_rate_tick("rest")
+            self._apply_bout_calming(stress=-0.03, intensity=0.2)
             if self._rng.random() < 0.25:
                 self._move_towards_any(
-                    ["floor", "house", "dustbath", "shelf_lower"],
+                    self._leisure_zones(["floor", "house", "dustbath", "shelf_lower"]),
                     relocate_within_targets=True,
                 )
 
@@ -3255,6 +3715,9 @@ class ChinchillaAgent(Agent):
             self._apply_affect_impulse(stress=0.015, valence=-0.015, intensity=0.35)
         if self.thirst >= THIRST_CRITICAL_THRESHOLD:
             self._apply_affect_impulse(stress=0.018, valence=-0.02, intensity=0.4)
+        # Penalty band, including sleep and an empty waterer. Sleep recovery
+        # still runs on the same tick; this impulse does not cancel it.
+        self._apply_penalty_band_stress()
 
         if self.is_sleeping or self.current_action == "sleep":
             return
@@ -3440,6 +3903,7 @@ class ChinchillaAgent(Agent):
             self.current_action = "dead"
             self.is_sleeping = True
             self._clear_travel_goal()
+            self._release_exclusive_locks()
             self.pending_offer = None
 
     def _capture_conception_genome(self, male_id: str) -> None:
@@ -3756,20 +4220,34 @@ class ChinchillaAgent(Agent):
         if resource == "food_pellets":
             # A full sip every tick empties the shared bowl when the step is
             # shorter than the need. Drink and eat only when there is a deficit.
-            if self.physiology_as_policy and not self._needs_eat_action():
+            # A held meal keeps taking its rate slice after hunger falls
+            # through the availability line; otherwise the bout stops near
+            # 0.50 and never delivers EAT_RELIEF.
+            held_meal = (
+                self.action_hold
+                and self._in_sim_step
+                and isinstance(self._hold_commit, dict)
+                and str(self._hold_commit.get("action") or "") == "eat"
+            )
+            if self.physiology_as_policy and not self._needs_eat_action() and not held_meal:
                 return False
             # The bite comes from the bowl underfoot. 0.05 is that bowl's
             # stock, not the sum, and the other bowl is not a backup.
             here = self._food_source_here()
             if here is not None and self._food_stock(here) > 0.05:
+                scale = self._hold_consumption_scale()
+                bite = 0.003 * RESOURCE_CONSUMPTION_MULTIPLIER * scale
+                if bite <= 1e-15:
+                    return False
                 consumed = self.resources.consume_food(
-                    0.003 * RESOURCE_CONSUMPTION_MULTIPLIER,
+                    bite,
                     primary=here,
                     strict=True,
                 )
                 if not consumed:
                     return False
-                self.hunger = _clamp(self.hunger - EAT_RELIEF, 0.0, 1.0)
+                self.hunger = _clamp(self.hunger - (EAT_RELIEF * scale), 0.0, 1.0)
+                self._meal_relieved_this_second = True
                 return True
             # On the way to a bowl that still has food. A path, not a refusal,
             # so the "no food" impulse stays off.
@@ -3778,16 +4256,27 @@ class ChinchillaAgent(Agent):
             self._apply_affect_impulse(stress=0.2, valence=-0.3, intensity=0.8)
             return False
         if resource == "water":
-            if self.physiology_as_policy and not self._needs_drink_action():
+            held_drink = (
+                self.action_hold
+                and self._in_sim_step
+                and isinstance(self._hold_commit, dict)
+                and str(self._hold_commit.get("action") or "") == "drink"
+            )
+            if self.physiology_as_policy and not self._needs_drink_action() and not held_drink:
                 return False
             if str(self.position) != "waterer":
                 return False
             if self.resources.water > 0.02:
+                scale = self._hold_consumption_scale()
+                bite = 0.003 * RESOURCE_CONSUMPTION_MULTIPLIER * scale
+                if bite <= 1e-15:
+                    return False
                 self.resources.water = max(
                     0.0,
-                    self.resources.water - (0.003 * RESOURCE_CONSUMPTION_MULTIPLIER),
+                    self.resources.water - bite,
                 )
-                self.thirst = _clamp(self.thirst - DRINK_RELIEF, 0.0, 1.0)
+                self.thirst = _clamp(self.thirst - (DRINK_RELIEF * scale), 0.0, 1.0)
+                self._meal_relieved_this_second = True
                 return True
             self._apply_affect_impulse(stress=0.1, valence=-0.1, intensity=0.6)
             return False
@@ -3803,6 +4292,8 @@ class ChinchillaAgent(Agent):
             return
         if self.position == "wheel" and zone_name != "wheel":
             self._release_resource("wheel")
+        if self.position == "dustbath" and zone_name != "dustbath":
+            self._release_resource("dustbath")
         self.position = zone_name
         self._last_position_change_time = float(self.sim_time)
 
@@ -3822,13 +4313,14 @@ class ChinchillaAgent(Agent):
         if not normalized_targets:
             return False
         neighbors = list(NEIGHBOURS.get(self.position, ()))
+        random_neighbors = self._random_move_zones(neighbors)
         if self.position in normalized_targets:
             if not relocate_within_targets:
                 return False
             normalized_targets = [zone for zone in normalized_targets if zone != self.position]
             if not normalized_targets:
-                if allow_random_neighbor and neighbors:
-                    self._set_position(self._rng.choice(neighbors))
+                if allow_random_neighbor and random_neighbors:
+                    self._set_position(self._rng.choice(random_neighbors))
                     return True
                 return False
         if neighbors:
@@ -3836,11 +4328,15 @@ class ChinchillaAgent(Agent):
                 source=self.position,
                 target_zones=normalized_targets,
             )
+            # Directed hops skip a tray another animal holds. The dust_bath
+            # owner and a claimant walking to a free tray still pass, because
+            # `_dustbath_lock_blocks_visit` is false for them.
+            next_hops = self._random_move_zones(next_hops)
             if next_hops:
                 self._set_position(self._rng.choice(next_hops))
                 return True
-        if allow_random_neighbor and neighbors:
-            self._set_position(self._rng.choice(neighbors))
+        if allow_random_neighbor and random_neighbors:
+            self._set_position(self._rng.choice(random_neighbors))
             return True
         return False
 
@@ -3887,6 +4383,12 @@ class ChinchillaAgent(Agent):
     def _unstick_position(self) -> None:
         if self.is_sleeping or self.current_action in {"sleep", "dead", "mount_display", "allogroom", "nurse"}:
             return
+        # A held meal stays at the bowl or the waterer on purpose. Walking
+        # the animal off after STUCK_MOVE_TIMEOUT_S drops the rest of the
+        # rate relief. A walk that has not reached the resource still uses
+        # the stuck timer.
+        if self._stationary_hold_in_progress():
+            return
         if self.current_action == "run_wheel":
             wheel_owner = None if self.resources is None else self.resources.wheel_lock
             if self.position == "wheel" and wheel_owner == self.agent_id:
@@ -3898,9 +4400,10 @@ class ChinchillaAgent(Agent):
     def _maybe_move_position(self, *, force: bool = False) -> None:
         if (not force) and (self.sim_time - self._last_position_change_time) < MIN_ACTION_MOVE_INTERVAL_S:
             return
-        neighbors = list(NEIGHBOURS.get(self.position, ()))
+        neighbors = self._random_move_zones(list(NEIGHBOURS.get(self.position, ())))
         if neighbors:
             self._set_position(self._rng.choice(neighbors))
             return
-        if ZONES:
-            self._set_position(self._rng.choice(ZONES))
+        zones = self._random_move_zones(list(ZONES))
+        if zones:
+            self._set_position(self._rng.choice(zones))
