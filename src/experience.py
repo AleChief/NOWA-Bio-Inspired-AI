@@ -233,6 +233,7 @@ class Experience:
         "expected_reward_var",
         "feedback_rating",
         "labile_contribution",
+        "learned_cycles",
         "neuromodulator_snapshot",
         "next_experience",
         "novelty",

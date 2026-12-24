@@ -437,9 +437,9 @@ def test_only_the_episode_that_could_not_be_read_waits(production, monkeypatch):
     assert [exp for exp in agent.hippocampus.experiences if manager._waits_for_later_sleep(exp)] == [unread]
 
 
-@pytest.mark.parametrize("read, left, evidence", [(True, 4, [2, 6]), (False, 0, [])], ids=["read", "unread"])
+@pytest.mark.parametrize("read, left, evidence", [(True, 4, [1, 3]), (False, 0, [])], ids=["read", "unread"])
 def test_a_night_that_broke_off_holds_back_only_what_it_could_not_read(monkeypatch, read, left, evidence):
-    """The night sets are cleared: a direct ``sleep_cycle``, as in the demos, takes the others into the cortex."""
+    """A direct ``sleep_cycle``, as in the demos, replays the others. The night has counted them already."""
     agent = _lived()
     with monkeypatch.context() as broken:
         broken.delenv("NOWA_STRICT_ERRORS")
@@ -450,6 +450,95 @@ def test_a_night_that_broke_off_holds_back_only_what_it_could_not_read(monkeypat
             agent.sleep(cycles=1)
     assert agent.sleep_manager.sleep_cycle()["candidates"] == left
     assert [count for count, _strength in _cortex(agent)] == evidence
+
+
+def _memory(agent):
+    """What the agent learned: values, evidence in the cortex, Go/NoGo and habits."""
+    return (
+        dict(agent.value_layer.values),
+        sorted((p.source_experiences, p.positive_mass, p.negative_mass) for p in agent.cortex.patterns),
+        {name: (ch.go_weight, ch.nogo_weight, ch.habit_strength) for name, ch in agent.bg_action_channels.items()},
+    )
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["live", "saved and loaded"])
+@pytest.mark.parametrize("direct, night", [(1, 2), (2, 2), (1, 1), (1, 3)])
+def test_a_night_goes_on_where_direct_cycles_stopped(monkeypatch, tmp_path, direct, night, saved):
+    """A nap in light sleep is a direct cycle. The night learned the values and the patterns of the day again."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    napped, slept = _lived(), _lived()
+    for _ in range(direct):
+        assert napped.sleep_manager.sleep_cycle()["candidates"] == 4
+    if saved:
+        path = str(tmp_path / "agent.json")
+        write_agent_state(path, {"episodes": napped.hippocampus.experiences})
+        napped.hippocampus.experiences = read_agent_state(path)["episodes"]
+    for one in (napped, slept):
+        assert one.sleep(cycles=night)["two_tier_consolidated"] == 4
+    assert _memory(napped) == _memory(slept)
+
+
+def test_a_night_replays_no_episode_that_had_more_direct_cycles(monkeypatch):
+    """It still learns Go/NoGo and the habits, which a direct cycle does not touch, and closes the episodes."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent = _lived()
+    for _ in range(3):
+        agent.sleep_manager.sleep_cycle()
+    values, evidence, channels = _memory(agent)
+    assert [count for count, _good, _bad in evidence] == [1, 3], "each episode counts once"
+    night = agent.sleep(cycles=2)
+    assert (night["total_candidates"], night["two_tier_consolidated"]) == (0, 4)
+    assert _memory(agent)[:2] == (values, evidence)
+    assert _memory(agent)[2] != channels
+    assert agent.sleep_manager.sleep_cycle()["candidates"] == 0
+
+
+@pytest.mark.parametrize("naps", [0, 1])
+def test_every_night_learns_a_lesson_that_no_step_committed(monkeypatch, naps):
+    """The starting lessons of the Virtual company: the host stores them with a ``reward``, and no night closes them."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent = _lived(rewards=(None,))
+    agent.hippocampus.experiences[0].reward = 0.8
+    monkeypatch.setattr(agent.sleep_manager, "_episode_salience", lambda exp: 1.0)
+    for _ in range(naps):
+        agent.sleep_manager.sleep_cycle()
+    evidence = []
+    for _ in range(2):
+        assert agent.sleep(cycles=2)["total_candidates"] == 2 - (naps and not evidence)
+        evidence.append([count for count, _strength in _cortex(agent)])
+    assert evidence == [[1], [2]]
+
+
+def test_an_episode_that_waits_keeps_its_direct_cycles(production, monkeypatch):
+    """A direct cycle, a night that could not read the episodes, and the next night: one consolidation."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    agent.sleep_manager.sleep_cycle()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer, "get_value")
+        agent.sleep(cycles=2)
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert _memory(agent) == _memory(healthy)
+
+
+def test_a_night_learns_in_full_what_a_direct_cycle_rejected(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent = _lived()
+    manager, dull = agent.sleep_manager, agent.hippocampus.experiences[0]
+    with monkeypatch.context() as at_nap:
+        at_nap.setattr(manager, "_episode_salience", lambda exp: 0.0 if exp is dull else 1.0)
+        assert manager.sleep_cycle()["rejected_due_to_salience"] == 1
+    assert agent.sleep(cycles=2)["total_candidates"] == 1 + 4, "one is new for the first cycle, all for the second"
+
+
+def test_a_night_learns_a_new_rating_and_a_new_episode_in_full(monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent = _lived()
+    agent.sleep_manager.sleep_cycle()
+    assert agent.apply_feedback_to_last_experience(-1.0)["updated"]
+    agent.step(["ctx"], reward=1.0, dt=1.0)
+    assert agent.sleep(cycles=2)["total_candidates"] == 2 + 5, "two are new for the first cycle, all for the second"
 
 
 def test_the_episodes_wait_while_the_stability_of_the_agent_is_unknown(production, monkeypatch):
@@ -693,6 +782,13 @@ def test_a_failed_reward_function_gives_an_unknown_outcome(production, caplog):
     assert _tick(reward) == ["not given"]
     assert _tick(reward, body=_BodyThatNeedsAReward) == [None]
     assert _reported_places(caplog) == ["Swarm reward"]
+
+
+def test_a_swarm_without_a_reward_function_gives_an_unknown_outcome(caplog):
+    """It was a known outcome of 0: the agent learned that its action led to nothing."""
+    assert _tick(None) == ["not given"]
+    assert _tick(None, body=_BodyThatNeedsAReward) == [None]
+    assert _reported_places(caplog) == []
 
 
 def test_a_reward_that_is_not_a_number_is_a_failed_one(production, caplog):
