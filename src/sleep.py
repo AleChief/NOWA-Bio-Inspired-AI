@@ -683,11 +683,15 @@ class SleepManager:
         # An episode already consolidated (and not revised since) is not
         # replayed again. The sleep that consolidates it has not marked it
         # yet, so the cycles of that sleep still see it.
-        # One that could not be read before the first cycle waits for a later sleep as a whole.
+        # One that a night could not read waits for the next night as a whole, also in a direct sleep_cycle.
+        # A night goes on where direct cycles before it stopped: n of them stand for its first n cycles.
+        night_cycle = getattr(self, "_night_cycle", None)
         candidates = [
             exp
             for exp in list(candidates or [])
-            if not self._consolidation_closed(exp) and not self._waits_for_later_sleep(exp)
+            if not self._consolidation_closed(exp)
+            and not self._waits_for_later_sleep(exp)
+            and (night_cycle is None or self._learned_cycles(exp) <= night_cycle)
         ]
         stats["candidates"] = len(candidates)
         stats["total_episodes_examined"] = len(candidates)
@@ -795,6 +799,8 @@ class SleepManager:
             for cluster in clusters:
                 if self._consolidate_cluster(cluster) is not None:
                     stats["patterns_consolidated"] += 1
+            for exp in filtered_candidates:
+                exp.learned_cycles = (self._outcome_revision(exp), self._learned_cycles(exp) + 1)
 
         # 4.5 Form temporal chains from recent experiences (Plan B)
         try:
@@ -3013,7 +3019,7 @@ class SleepManager:
         
         Returns:
             Created CorticalPattern, or None when every episode of the cluster
-            was already counted this night
+            was already counted
         """
         if not cluster:
             return None
@@ -3030,12 +3036,13 @@ class SleepManager:
             signature = tuple(sorted(common))
         
         # Every cycle of a night clusters the same candidates, so inside deep_sleep an episode adds its
-        # evidence once per night, and a pattern gets one strength step per night (issue #112).
+        # evidence once per night, and a pattern gets one strength step per night (issue #112). What a cycle
+        # before this night has counted is not counted again.
         counted = getattr(self, "_night_episodes", None)
         reinforced = getattr(self, "_night_reinforced", None)
-        fresh = list(cluster)
+        fresh = [exp for exp in cluster if not self._learned_cycles(exp)]
         if counted is not None:
-            fresh = [exp for exp in cluster if _episode_key(exp) not in counted]
+            fresh = [exp for exp in fresh if _episode_key(exp) not in counted]
             counted.update(_episode_key(exp) for exp in fresh)
         pattern = None
         if fresh:
@@ -3088,17 +3095,24 @@ class SleepManager:
     def _consolidation_closed(self, exp) -> bool:
         if not bool(getattr(exp, "consolidated", False)):
             return False
-        try:
-            revision = int(getattr(exp, "outcome_revision", 0) or 0)
-        except (TypeError, ValueError):
-            revision = 0
         done = getattr(exp, "consolidated_revision", None)
         if done is None:
             return True
         try:
-            return int(done) == revision
+            return int(done) == self._outcome_revision(exp)
         except (TypeError, ValueError):
             return True
+
+    def _outcome_revision(self, exp) -> int:
+        try:
+            return int(getattr(exp, "outcome_revision", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _learned_cycles(self, exp) -> int:
+        """Sleep cycles that have learned the present outcome of the episode. A new rating starts from 0."""
+        revision, cycles = getattr(exp, "learned_cycles", (0, 0))
+        return int(cycles) if int(revision) == self._outcome_revision(exp) else 0
 
     def _episode_reward_known(self, exp) -> bool:
         if not bool(getattr(exp, "td_outcome_committed", False)):
@@ -3182,12 +3196,17 @@ class SleepManager:
         ]
         # The night closes its episodes. With an unknown stability they would be closed half-learned.
         ordered = [] if self._read_global_stability_index() is None else self.consolidation_order(pending)
-        self._unread_tonight = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        unread = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        for exp in experiences:
+            if id(exp) in unread:
+                exp.waits_for_deep_sleep = True
+            elif self._waits_for_later_sleep(exp):
+                del exp.waits_for_deep_sleep
         return ordered
 
     def _waits_for_later_sleep(self, exp) -> bool:
-        """This night could not read the episode: it is not replayed, and not forgotten before it is learned."""
-        return getattr(self, "_night_episodes", None) is not None and id(exp) in getattr(self, "_unread_tonight", ())
+        """The last night could not read the episode. Until the next one it is not replayed and not forgotten."""
+        return bool(getattr(exp, "waits_for_deep_sleep", False))
 
     def _episode_context_events(self, exp) -> List[str]:
         stored = getattr(exp, "context_events", None)
@@ -3419,13 +3438,9 @@ class SleepManager:
                 reward = 0.0
             if not math.isfinite(reward):
                 reward = 0.0
-            try:
-                revision = int(getattr(exp, "outcome_revision", 0) or 0)
-            except (TypeError, ValueError):
-                revision = 0
             exp.consolidated = True
             exp.consolidated_reward = float(reward)
-            exp.consolidated_revision = int(revision)
+            exp.consolidated_revision = self._outcome_revision(exp)
             marked += 1
         self._two_tier_marked = marked
         return marked
@@ -3545,7 +3560,7 @@ class SleepManager:
         self._night_reinforced = set()
         self._affective_sleep_dt = _per_cycle_sleep_seconds(cycles, sleep_duration_seconds)
         try:
-            for _ in range(cycles):
+            for self._night_cycle in range(cycles):
                 stats = self.sleep_cycle()
                 total_stats["total_candidates"] += stats["candidates"]
                 total_stats["total_clusters"] += stats["clusters"]
@@ -3630,6 +3645,7 @@ class SleepManager:
             self._night_reinforced = None
             raise
         finally:
+            self._night_cycle = None
             self._affective_sleep_dt = None
         
         # Note: individual sleep_cycle() calls already increment

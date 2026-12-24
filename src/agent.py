@@ -2646,7 +2646,7 @@ class Agent:
                 model_value = float(self.effective_action_value(action_state, action_id))
             except Exception:
                 report_error("Agent planned action value", "the learned value of an action in planning")
-                model_value = 0.0
+                model_value = -math.inf  # Not one of the two estimates below: the other one decides.
             action_experiences = self._filter_similar_action_experiences(
                 action_snapshot=action_state,
                 action_experiences=action_index.get(str(action_id), []),
@@ -3134,6 +3134,24 @@ class Agent:
         # Outcomes for sleep come from hippocampal episodes (decision 5).
         # ``bg_sleep_memories`` is no longer a learning source.
 
+    # What ``_write_known_outcome`` writes on the episode.
+    _OUTCOME_FIELDS = (
+        "labile_contribution",
+        "encoded_at",
+        "consolidated",
+        "outcome_revision",
+        "td_outcome_committed",
+        "td_committed_reward",
+        "td_prior_value",
+        "td_applied_delta",
+        "value_terminal",
+        "value_next_context_events",
+        "value_state_snapshot",
+        "value_next_state_snapshot",
+        "value_state_key",
+        "td_error_snapshot",
+    )
+
     def _record_known_outcome(
         self, context_events, action_id: str, outcome: float, episode=None, **transition
     ) -> Optional[dict]:
@@ -3148,6 +3166,7 @@ class Agent:
             episode_id = str(getattr(self, "last_episode_id", "") or "")
         tagged = bool(episode_id) and getattr(self, "labile", None) is not None
         previous = {}
+        fields = {name: getattr(episode, name) for name in self._OUTCOME_FIELDS if hasattr(episode, name)}
         try:
             if tagged:
                 previous = self.labile.pop_contribution(episode_id, now)
@@ -3156,6 +3175,11 @@ class Agent:
             )
         except Exception:
             # Undo first: the strict mode leaves with the report.
+            for name in self._OUTCOME_FIELDS:
+                if name in fields:
+                    setattr(episode, name, fields[name])
+                elif hasattr(episode, name):
+                    delattr(episode, name)
             try:
                 if tagged:
                     self.labile.restore_contribution(episode_id, previous, now)
@@ -3239,7 +3263,7 @@ class Agent:
                 now=now,
                 g_da=1.0,
             )
-        # Read before the episode is touched: an error up to here leaves it as it was.
+        # Read before the outcome is counted: the count below is not undone.
         q_delta, go_delta, nogo_delta = (
             float(applied.get(name, 0.0)) for name in ("q_delta", "go_delta", "nogo_delta")
         )
@@ -3273,14 +3297,18 @@ class Agent:
         # scaled by the current dopamine level.
         # The next step's exploration coupling reads last_td_error.
         layer = getattr(self, "value_layer", None)
+        dopamine_delta = None
         if layer is not None:
             try:
-                layer.last_td_error = float(td_error)
-                layer.last_reward_raw = float(outcome)
-                layer.last_dopamine_delta = float(layer.compute_dopamine_delta(td_error))
+                dopamine_delta = float(layer.compute_dopamine_delta(td_error))
             except Exception:
                 report_error("Agent last prediction error", "the exploration change after this outcome")
         self._count_evaluated_outcome(episode_id, action_name, outcome)
+        # Last, because it is not undone: an outcome that failed leaves no prediction error to the next step.
+        if dopamine_delta is not None:
+            layer.last_td_error = float(td_error)
+            layer.last_reward_raw = float(outcome)
+            layer.last_dopamine_delta = dopamine_delta
         return {
             "td_error": float(td_error),
             "state_key": state_key,
@@ -3572,19 +3600,23 @@ class Agent:
         if not isinstance(next_context, list):
             next_context = list(context_events or [])
         earlier_reward = exp.reward
-        recorded = self._record_known_outcome(
-            context_events=list(context_events or []),
-            action_id=resolved_action,
-            outcome=reward_signal,
-            episode=exp,
-            state_snapshot=getattr(exp, "value_state_snapshot", None),
-            next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
-            next_context_events=next_context,
-            terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
-            intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
-        )
+        recorded = None
+        try:
+            recorded = self._record_known_outcome(
+                context_events=list(context_events or []),
+                action_id=resolved_action,
+                outcome=reward_signal,
+                episode=exp,
+                state_snapshot=getattr(exp, "value_state_snapshot", None),
+                next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
+                next_context_events=next_context,
+                terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
+                intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
+            )
+        finally:
+            if recorded is None:
+                exp.reward = earlier_reward  # a host may have stored the episode with a reward of its own
         if recorded is None:
-            exp.reward = earlier_reward  # a host may have stored the episode with a reward of its own
             return result
         try:
             exp.reward = reward_signal
@@ -4220,7 +4252,6 @@ class Agent:
                 q_values[action] = float(self.effective_action_value(snapshot, str(action)))
             except Exception:
                 report_error("Agent learned action value", "the learned value of an action in this choice")
-                q_values[action] = 0.0
         max_abs_q = max((abs(value) for value in q_values.values()), default=0.0)
         if max_abs_q <= 1e-8:
             return pressures
@@ -4235,9 +4266,11 @@ class Agent:
                 q_scale = 0.20
         w_q = 0.8 * min(1.0, max_abs_q / q_scale)
         w_p = 1.0 - w_q
+        # A value that could not be read promises nothing, and it is not taken for better than one that is known.
+        unread = min(0.0, min(q_values.values()))
         blended = {}
         for action, pressure in pressures.items():
-            mixed = (w_q * q_values.get(action, 0.0)) + (w_p * float(pressure))
+            mixed = (w_q * q_values.get(action, unread)) + (w_p * float(pressure))
             if not math.isfinite(mixed):
                 mixed = 0.0
             blended[action] = max(-1.0, min(1.0, mixed))
