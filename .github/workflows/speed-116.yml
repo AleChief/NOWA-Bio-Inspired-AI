@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, ref: "8b7af39cebfed31ed846c3e0a5647bb401459918", persist-credentials: false}
+        with: {fetch-depth: 0, ref: "698741bd69bc3f2d476932f326c8f952c64b4386", persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"8b7af39cebfed31ed846c3e0a5647bb401459918"}')[matrix.tree] }}
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"698741bd69bc3f2d476932f326c8f952c64b4386"}')[matrix.tree] }}
           path: tree
           persist-credentials: false
       - uses: actions/setup-python@v5

@@ -10,11 +10,11 @@
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51658925962](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51658925962), on `main` `47f746d`, ubuntu-latest, CPython 3.12) | 3083 passed, 12 skipped |
+| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51663987621](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51663987621), on `main` `47f746d`, ubuntu-latest, CPython 3.12) | @@PASSED@@ passed, 12 skipped |
 | `tests/test_issue_15_decision_errors.py` | 169 passed |
 | The same file on the code of part 2 | 139 failed, 30 passed: the run without errors, three places where the error came through in another way, and 26 that check a value part 3 only keeps |
-| `tests/test_issue_15_learning_errors.py`, with the tests of the swarm and of the sleep from section 3 | 137 passed. On the code of part 2 15 of them fail |
-| Mutants of the new code: every new report removed, and 70 changes of the logic | 126 of 126 caught |
+| `tests/test_issue_15_learning_errors.py`, with the tests of the swarm and of the sleep from section 3 | 145 passed. On the code of part 2 21 of them fail |
+| Mutants of the new code: every new report removed, and 76 changes of the logic | 132 of 132 caught |
 
 One existing test file changed: in `tests/test_affect_integration.py` the stand-in for the memory answered every method with a `Mock`, also `recall_signature`, which the test had not set up. The strict mode shows this error now. The stand-in has only the three methods it answers.
 
@@ -65,10 +65,18 @@ Go/NoGo is the same in all four rows, before and after.
 
 The first version of this change also counted the cycles of whole nights. The starting lessons of the Virtual company, which no night closes, were then left out from the second night on: 77 times in 90 days. `test_issue_96_golden.py` showed it. A whole night now ends the count, the fixture is matched, and there is a test for such a lesson.
 
+A review of that version by another model found two more cases. They are corrected and have tests:
+
+- A rating changed after the direct cycle was rejected by the night as noise. Now it is learned in both cycles.
+- After a night that broke off, the next one took the step of Go/NoGo and of the habits again (a habit of `0.689` instead of `0.454`). This was so before part 3. Now it is `0.445`: the cycle that broke off has its own decay.
+
+When the day goes on after the direct cycle, the total evidence is the same as after the night alone in 178 of 178 random lives; before, in 1 of 178. The patterns can still split it differently. A cluster of one episode names its pattern in the order of the path, a cluster of several in the sorted order, so the same events can have two patterns. Whole nights do this too. Clustering the new episode with the learned ones was tried and left out: 39 patterns too many over these lives, against 0 without it.
+
 ## 4. The same behaviour without errors
 
 - Eight seeded agents of part 2 (420 steps, sleep, save and load): the same digests for 8 of 8.
 - Eight seeded agents with half of the outcomes unknown, late ratings and eight nights of one to three cycles: the same digests for 8 of 8.
+- 400 random lives of up to four nights (steps with and without an outcome, lessons stored by a host, ratings, saves): the same digests for 400 of 400.
 - Six seeded agents of `AgentFactory` with the autonomous life and sleep, some with a prediction layer or with organs. Three live 260 steps and ticks by habit, three 120 with planning switched on in every step. The same digests before and after: the actions, the arbitration, the ticks, the affect and the stable memory for 6 of 6.
 - The colony, 60 simulated minutes, seeds 1 and 2: the same digests as `main` `47f746d` (`a2ff6a4871627937`, `f6825e2445bc34d2`).
 

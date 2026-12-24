@@ -91,13 +91,15 @@ An affect step, a memory decay or a sleep pressure that fails is lost for that t
 
 **A night after direct cycles.** A direct `SleepManager.sleep_cycle` learns values and patterns and closes nothing, so the next `deep_sleep` learned them again. The Tamagotchi calls it in light sleep.
 
-- Now the sleep goes on where it stopped: an episode that has been through `n` direct cycles joins the night after its first `n` cycles. A nap and a night together learn as much as the night alone, not more and not less. Go/NoGo and the habits are learned by the night, as before.
-- An episode adds its evidence to the cortex once, also over several direct cycles and after a night that broke off.
-- The count is on the episode (`learned_cycles`), with the revision of its outcome, and it is saved with the agent. A new rating starts from `0`. An episode that the filter of a cycle rejected is not counted.
+- Now the sleep goes on where it stopped: an episode that has been through `n` direct cycles joins the night after its first `n` cycles. It is replayed in as many cycles as in the night alone. Go/NoGo and the habits are learned by the night, as before.
+- An episode adds its evidence to the cortex once, also over several direct cycles and after a night that broke off. After such a night the next one does not repeat the step of Go/NoGo and of the habits either.
+- The count is on the episode (`learned_cycles`), with the revision of its outcome, and it is saved with the agent. An episode that the filter of a cycle rejected is not counted.
+- A new rating starts from `0`. The variance gate lets it through, as it does after a whole night: the history holds both ratings, and that is a correction, not noise. The evidence of the earlier outcome stays in the cortex, also as after a whole night.
+- A new episode after a direct cycle counts once, like the others. The night does not cluster it with those that the cycle has learned, so it forms or strengthens a pattern in the same way as on the next night.
 - A whole night ends the count. A lesson that a host stored with a `reward` but without a committed outcome is not closed by any night, and every night learns it from the start, as before. The starting lessons of the Virtual company are of this kind.
 - In biology this is one consolidation of one trace. Light sleep begins it and the night continues it. It does not start over.
+- A direct cycle is still a slept cycle. The decay of Go/NoGo and of the habits, the effects of the neuromodulators, the temporal chains and the forgetting work in it as before. So after a nap a pattern is stronger by one dopamine step (`0.5148` against `0.5098` in the example of the QA report), and Go/NoGo of the earlier days are weaker by one decay.
 - Direct cycles without a night still replay an episode in each of them, as before: such a host has no other learning.
-- The dopamine boost of a pattern works in every cycle in which the agent sleeps, so after a nap a pattern is stronger by one such step (`0.5148` against `0.5098` in the example of the QA report).
 
 ## 6. Not in this part
 

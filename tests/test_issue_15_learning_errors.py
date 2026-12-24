@@ -552,23 +552,16 @@ def test_a_night_learns_a_rating_that_changed_after_a_sleep(monkeypatch, sleeps)
     assert sum(pattern.negative_mass for pattern in agent.cortex.patterns) == 2.0, "the first bad one and this one"
 
 
-def test_a_new_episode_after_a_direct_cycle_adds_to_the_pattern_of_the_others(monkeypatch):
-    """The night clustered it alone, and a cluster of one gives its pattern another signature."""
+def test_a_new_episode_after_a_direct_cycle_counts_once_like_the_others(monkeypatch):
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     napped, slept = _lived(), _lived()
     napped.sleep_manager.sleep_cycle()
-    stability = [exp.stability for exp in napped.hippocampus.experiences]
     for one in (napped, slept):
         episode = one.hippocampus.store(["ctx", "action:b"], reward=1.0)
         one._record_known_outcome(["ctx"], "b", 1.0, episode=episode)
         one.sleep(cycles=2)
-    grown = napped.hippocampus.experiences[0].stability - stability[0]
-    assert grown == pytest.approx(0.2, abs=0.01), "one more cycle, not two"
-    patterns = [
-        sorted((p.signature, p.positive_mass, p.negative_mass, p.source_experiences) for p in one.cortex.patterns)
-        for one in (napped, slept)
-    ]
-    assert patterns[0] == patterns[1] and len(patterns[0]) == 2
+        patterns = one.cortex.patterns
+        assert (sum(p.positive_mass for p in patterns), sum(p.negative_mass for p in patterns)) == (4.0, 1.0)
 
 
 def test_a_direct_cycle_does_not_excuse_noise(monkeypatch):
