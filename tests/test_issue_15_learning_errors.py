@@ -493,6 +493,35 @@ def test_a_night_replays_no_episode_that_had_more_direct_cycles(monkeypatch):
     assert agent.sleep_manager.sleep_cycle()["candidates"] == 0
 
 
+@pytest.mark.parametrize("naps", [0, 1])
+def test_every_night_learns_a_lesson_that_no_step_committed(monkeypatch, naps):
+    """The starting lessons of the Virtual company: the host stores them with a ``reward``, and no night closes them."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent = _lived(rewards=(None,))
+    agent.hippocampus.experiences[0].reward = 0.8
+    monkeypatch.setattr(agent.sleep_manager, "_episode_salience", lambda exp: 1.0)
+    for _ in range(naps):
+        agent.sleep_manager.sleep_cycle()
+    evidence = []
+    for _ in range(2):
+        assert agent.sleep(cycles=2)["total_candidates"] == 2 - (naps and not evidence)
+        evidence.append([count for count, _strength in _cortex(agent)])
+    assert evidence == [[1], [2]]
+
+
+def test_an_episode_that_waits_keeps_its_direct_cycles(production, monkeypatch):
+    """A direct cycle, a night that could not read the episodes, and the next night: one consolidation."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    agent.sleep_manager.sleep_cycle()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer, "get_value")
+        agent.sleep(cycles=2)
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert _memory(agent) == _memory(healthy)
+
+
 def test_a_night_learns_in_full_what_a_direct_cycle_rejected(monkeypatch):
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     agent = _lived()

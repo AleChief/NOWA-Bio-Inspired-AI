@@ -3110,7 +3110,7 @@ class SleepManager:
             return 0
 
     def _learned_cycles(self, exp) -> int:
-        """Sleep cycles that have learned the present outcome of the episode. A new rating starts from 0."""
+        """Cycles since the last whole night that have learned the present outcome. A new rating starts from 0."""
         revision, cycles = getattr(exp, "learned_cycles", (0, 0))
         return int(cycles) if int(revision) == self._outcome_revision(exp) else 0
 
@@ -3442,6 +3442,10 @@ class SleepManager:
             exp.consolidated_reward = float(reward)
             exp.consolidated_revision = self._outcome_revision(exp)
             marked += 1
+        # A night does not close a lesson that a host stored without a committed outcome: the next one starts it anew.
+        for exp in self.hippocampus.experiences:
+            if hasattr(exp, "learned_cycles") and not self._waits_for_later_sleep(exp):
+                del exp.learned_cycles
         self._two_tier_marked = marked
         return marked
 
