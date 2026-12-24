@@ -685,14 +685,12 @@ class SleepManager:
         # yet, so the cycles of that sleep still see it.
         # One that a night could not read waits for the next night as a whole, also in a direct sleep_cycle.
         # A night goes on where direct cycles before it stopped: n of them stand for its first n cycles.
-        night_cycle = getattr(self, "_night_cycle", None)
-        candidates = [
+        open_episodes = [
             exp
             for exp in list(candidates or [])
-            if not self._consolidation_closed(exp)
-            and not self._waits_for_later_sleep(exp)
-            and (night_cycle is None or self._learned_cycles(exp) <= night_cycle)
+            if not self._consolidation_closed(exp) and not self._waits_for_later_sleep(exp)
         ]
+        candidates = [exp for exp in open_episodes if not self._learned_before_tonight(exp)]
         stats["candidates"] = len(candidates)
         stats["total_episodes_examined"] = len(candidates)
         stats["mean_ach_during_cycle"] = float(self._estimate_mean_ach(candidates))
@@ -791,8 +789,12 @@ class SleepManager:
 
         if filtered_candidates:
             # 4. Cluster similar experiences. Punished episodes are clustered too:
-            # a bad outcome is stored as negative evidence on the pattern.
-            clusters = self._cluster_experiences(filtered_candidates)
+            # a bad outcome is stored as negative evidence on the pattern. A new episode joins the ones that
+            # direct cycles have learned, so it adds to their pattern and does not found its own.
+            passed = {id(exp) for exp in filtered_candidates}
+            clusters = self._cluster_experiences(
+                [exp for exp in open_episodes if id(exp) in passed or self._learned_before_tonight(exp)]
+            )
             stats["clusters"] = len(clusters)
 
             # 5. Consolidate clusters to cortex
@@ -800,7 +802,9 @@ class SleepManager:
                 if self._consolidate_cluster(cluster) is not None:
                     stats["patterns_consolidated"] += 1
             for exp in filtered_candidates:
-                exp.learned_cycles = (self._outcome_revision(exp), self._learned_cycles(exp) + 1)
+                exp.learned_cycles = (
+                    self._outcome_revision(exp), self._learned_cycles(exp) + 1, self._outcome_corrected(exp)
+                )
 
         # 4.5 Form temporal chains from recent experiences (Plan B)
         try:
@@ -1635,8 +1639,7 @@ class SleepManager:
             # A rating changed after consolidation is a fresh observation.
             # The stored TD history still holds the previous reward, so its
             # variance is not the noise of this correction.
-            revision_correction = bool(getattr(exp, "consolidated", False)) and not self._consolidation_closed(exp)
-            if td_variance > td_variance_cap and not revision_correction:
+            if td_variance > td_variance_cap and not self._outcome_corrected(exp):
                 rejection_counts["rejected_due_to_td_variance"] += 1
                 continue
 
@@ -3061,7 +3064,8 @@ class SleepManager:
 
         # Update stability of experiences (mark as consolidated)
         for exp in cluster:
-            exp.stability = min(1.0, exp.stability + 0.2)
+            if not self._learned_before_tonight(exp):
+                exp.stability = min(1.0, exp.stability + 0.2)
         
         return pattern
     
@@ -3111,8 +3115,20 @@ class SleepManager:
 
     def _learned_cycles(self, exp) -> int:
         """Cycles since the last whole night that have learned the present outcome. A new rating starts from 0."""
-        revision, cycles = getattr(exp, "learned_cycles", (0, 0))
+        revision, cycles, _corrected = getattr(exp, "learned_cycles", (0, 0, False))
         return int(cycles) if int(revision) == self._outcome_revision(exp) else 0
+
+    def _learned_before_tonight(self, exp) -> bool:
+        """Direct cycles stand for this cycle of the night too: the episode is not learned in it again."""
+        night_cycle = getattr(self, "_night_cycle", None)
+        return night_cycle is not None and self._learned_cycles(exp) > night_cycle
+
+    def _outcome_corrected(self, exp) -> bool:
+        """The outcome changed after a sleep, a night or a direct cycle, had learned the previous one."""
+        if bool(getattr(exp, "consolidated", False)):
+            return not self._consolidation_closed(exp)
+        learned = getattr(exp, "learned_cycles", None)
+        return learned is not None and (bool(learned[2]) or int(learned[0]) != self._outcome_revision(exp))
 
     def _episode_reward_known(self, exp) -> bool:
         if not bool(getattr(exp, "td_outcome_committed", False)):
@@ -3366,7 +3382,10 @@ class SleepManager:
         batch = self._select_two_tier_batch()
         self._two_tier_batch = list(batch)
         for exp in batch:
-            self._apply_episode_channel_and_habit(exp)
+            # A night that broke off has taken this step and closed nothing.
+            if getattr(exp, "channel_step_revision", None) != self._outcome_revision(exp):
+                self._apply_episode_channel_and_habit(exp)
+                exp.channel_step_revision = self._outcome_revision(exp)
         if host is not None and hasattr(host, "_flush_external_learning"):
             host._flush_external_learning()
         if host is not None and hasattr(host, "_replay_slow_affect"):
@@ -3441,6 +3460,8 @@ class SleepManager:
             exp.consolidated = True
             exp.consolidated_reward = float(reward)
             exp.consolidated_revision = self._outcome_revision(exp)
+            if hasattr(exp, "channel_step_revision"):
+                del exp.channel_step_revision
             marked += 1
         # A night does not close a lesson that a host stored without a committed outcome: the next one starts it anew.
         for exp in self.hippocampus.experiences:

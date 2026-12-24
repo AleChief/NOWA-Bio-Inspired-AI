@@ -212,6 +212,7 @@ class Experience:
         "affect_gain_at_encoding",
         "arousal",
         "causality_score",
+        "channel_step_revision",
         "confirmation_count",
         "consolidated",
         "consolidated_revision",

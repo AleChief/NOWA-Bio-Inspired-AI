@@ -479,7 +479,7 @@ def test_a_night_goes_on_where_direct_cycles_stopped(monkeypatch, tmp_path, dire
 
 
 def test_a_night_replays_no_episode_that_had_more_direct_cycles(monkeypatch):
-    """It still learns Go/NoGo and the habits, which a direct cycle does not touch, and closes the episodes."""
+    """It still learns Go/NoGo and the habits, which a direct cycle does not learn, and closes the episodes."""
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     agent = _lived()
     for _ in range(3):
@@ -529,16 +529,81 @@ def test_a_night_learns_in_full_what_a_direct_cycle_rejected(monkeypatch):
     with monkeypatch.context() as at_nap:
         at_nap.setattr(manager, "_episode_salience", lambda exp: 0.0 if exp is dull else 1.0)
         assert manager.sleep_cycle()["rejected_due_to_salience"] == 1
+    assert [count for count, _strength in _cortex(agent)] == [1, 2], "no evidence from a rejected episode"
     assert agent.sleep(cycles=2)["total_candidates"] == 1 + 4, "one is new for the first cycle, all for the second"
 
 
-def test_a_night_learns_a_new_rating_and_a_new_episode_in_full(monkeypatch):
+@pytest.mark.parametrize("sleeps", [{"direct": 1}, {"direct": 2}, {"night": 2}], ids=["nap", "two naps", "night"])
+def test_a_night_learns_a_rating_that_changed_after_a_sleep(monkeypatch, sleeps):
+    """The history of the episode holds both ratings, and after a direct cycle the night rejected it as noise."""
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     agent = _lived()
-    agent.sleep_manager.sleep_cycle()
+    for _ in range(sleeps.get("direct", 0)):
+        agent.sleep_manager.sleep_cycle()
+    if "night" in sleeps:
+        agent.sleep(cycles=2)
+    rated, value = agent.hippocampus.experiences[-1], dict(agent.value_layer.values)
+    before = rated.replay_count_sleep
     assert agent.apply_feedback_to_last_experience(-1.0)["updated"]
-    agent.step(["ctx"], reward=1.0, dt=1.0)
-    assert agent.sleep(cycles=2)["total_candidates"] == 2 + 5, "two are new for the first cycle, all for the second"
+    night = agent.sleep(cycles=2)
+    assert (night["rejected_due_to_td_variance"], night["two_tier_consolidated"]) == (0, 1 if "night" in sleeps else 4)
+    assert rated.replay_count_sleep > before + 1, "in both cycles"
+    assert dict(agent.value_layer.values) != value
+    assert sum(pattern.negative_mass for pattern in agent.cortex.patterns) == 2.0, "the first bad one and this one"
+
+
+def test_a_new_episode_after_a_direct_cycle_adds_to_the_pattern_of_the_others(monkeypatch):
+    """The night clustered it alone, and a cluster of one gives its pattern another signature."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    napped, slept = _lived(), _lived()
+    napped.sleep_manager.sleep_cycle()
+    stability = [exp.stability for exp in napped.hippocampus.experiences]
+    for one in (napped, slept):
+        episode = one.hippocampus.store(["ctx", "action:b"], reward=1.0)
+        one._record_known_outcome(["ctx"], "b", 1.0, episode=episode)
+        one.sleep(cycles=2)
+    grown = napped.hippocampus.experiences[0].stability - stability[0]
+    assert grown == pytest.approx(0.2, abs=0.01), "one more cycle, not two"
+    patterns = [
+        sorted((p.signature, p.positive_mass, p.negative_mass, p.source_experiences) for p in one.cortex.patterns)
+        for one in (napped, slept)
+    ]
+    assert patterns[0] == patterns[1] and len(patterns[0]) == 2
+
+
+def test_a_direct_cycle_does_not_excuse_noise(monkeypatch):
+    """Only a changed rating passes the variance gate."""
+    agent = _lived()
+    manager = agent.sleep_manager
+    assert manager.sleep_cycle()["rejected_due_to_td_variance"] == 0
+    monkeypatch.setattr(manager, "_episode_td_variance", lambda exp: 1.0)
+    assert manager.sleep_cycle()["rejected_due_to_td_variance"] == 4
+
+
+@pytest.mark.parametrize("breaks", ["_forget_unstable", "_transfer_labile_visits"])
+@pytest.mark.parametrize("rated", [False, True], ids=["the same rating", "a new rating"])
+def test_a_night_that_broke_off_takes_the_go_nogo_step_once(monkeypatch, breaks, rated):
+    """It closed nothing, and the next night took the step of Go/NoGo and of the habits again."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.sleep_manager, breaks)
+        with pytest.raises(RuntimeError, match="inside"):
+            agent.sleep(cycles=2)
+    steps, step = [], agent.sleep_manager._apply_episode_channel_and_habit
+    monkeypatch.setattr(agent.sleep_manager, "_apply_episode_channel_and_habit", lambda exp: steps.append(exp) or step(exp))
+    last = agent.hippocampus.experiences[-1]
+    if rated:
+        assert agent.apply_feedback_to_last_experience(-1.0)["updated"]
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert not any(hasattr(exp, "channel_step_revision") for exp in agent.hippocampus.experiences)
+    if rated:
+        assert steps == [last], "a new rating is a new step"
+        return
+    assert steps == []
+    habits = [[ch.habit_strength for ch in one.bg_action_channels.values()] for one in (agent, healthy)]
+    assert habits[0] == pytest.approx(habits[1], rel=0.03), "the cycle that broke off has its own small decay"
 
 
 def test_the_episodes_wait_while_the_stability_of_the_agent_is_unknown(production, monkeypatch):
