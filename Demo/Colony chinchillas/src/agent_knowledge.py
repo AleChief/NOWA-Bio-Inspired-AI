@@ -4,8 +4,19 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from config_colony import MAX_HEARSAY_ITEMS, MAX_INTERACTION_HISTORY
+
+
+HEARSAY_LIFETIME_S = 3600.0
+
+
+@lru_cache(maxsize=8)
+def _confidence_factors(dt: float) -> tuple[float, float]:
+    """(position, memory) confidence kept over ``dt``. Every known animal fades by the same two factors each tick."""
+    # Faster practical decay for simulation testability.
+    return 0.45 ** (dt / 120.0), 0.9999**dt
 
 
 @dataclass(slots=True)
@@ -92,14 +103,16 @@ class KnownAgent:
     def decay(self, current_time: float, dt: float) -> None:
         """Age knowledge confidence over simulation time."""
         age_since_seen = max(0.0, current_time - self.last_seen_time)
-        # Faster practical decay for simulation testability.
-        self.position_confidence *= 0.45 ** (dt / 120.0)
-        self.memory_confidence *= 0.9999**dt
+        position_factor, memory_factor = _confidence_factors(dt)
+        self.position_confidence *= position_factor
+        self.memory_confidence *= memory_factor
 
         if age_since_seen > 600.0:
             self.affinity *= 0.999
 
-        self.hearsay = [h for h in self.hearsay if current_time - h.time_heard < 3600.0]
+        # Hearsay is kept in the order it was heard, so nothing has expired while the first item is fresh.
+        if self.hearsay and current_time - self.hearsay[0].time_heard >= HEARSAY_LIFETIME_S:
+            self.hearsay = [h for h in self.hearsay if current_time - h.time_heard < HEARSAY_LIFETIME_S]
         self._recompute_relationship()
 
     def _recompute_relationship(self) -> None:
