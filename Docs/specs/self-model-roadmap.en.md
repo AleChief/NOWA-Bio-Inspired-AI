@@ -37,7 +37,7 @@ A row is one input: a cue of the context (world part), or a cue together with th
 
 **Own and world.** For each cue the own part is the weight of this act minus the average over the acts tried with the same cue and doing nothing. The world part is the rest, so the two add up to the prediction. Acts that never met the cue say nothing about it. An act never tried with a cue has no own part there. `NO_ACTION` has no efference copy, so nothing that follows it is the agent's own.
 
-**Attribution** of one change: `own / (0.05 + own + world)`. Only the parts that point in the direction of the change count. A change that nothing predicted has the attribution `0`: the act did not predict it. For the same reason a newborn agent claims nothing.
+**Attribution** of one change: `own / (0.05 + own + world)`. Only the parts that point in the direction of the change count, and `own` counts at most as much as the whole prediction. The two can cancel: where another act switches the light off, waiting looks as if it kept the light on. A change that nothing predicted has the attribution `0`: the act did not predict it. For the same reason a newborn agent claims nothing.
 
 Nothing in the code says which event belongs to whom. There is no table, no `self` token, and no access to the true cause.
 

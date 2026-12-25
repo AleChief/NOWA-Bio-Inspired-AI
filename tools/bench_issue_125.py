@@ -114,7 +114,7 @@ def room(seed: int, steps: int = 240) -> dict:
             hungry = rng.random() < 0.3
         visitor = visitor != (rng.random() < 0.2)
         bell = rng.random() < 0.15
-    ordered = [own > other for own in shares["own"] for other in shares["other"]]
+    ordered = [(own > other) + 0.5 * (own == other) for own in shares["own"] for other in shares["other"]]
     return {"own": mean(shares["own"]), "other": mean(shares["other"]), "own_above_other": mean(ordered)}
 
 

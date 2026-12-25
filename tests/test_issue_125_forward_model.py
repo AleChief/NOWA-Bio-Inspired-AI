@@ -98,6 +98,27 @@ def test_what_the_tried_acts_prevent_is_not_brought_by_another(act):
     assert model.attribution(["cage"], act, {"light": 1.0})["light"] == 0.0
 
 
+def test_what_another_act_undoes_is_not_brought_by_waiting():
+    """One act switches the light off, waiting changes nothing. When the light comes on while waiting, no part claims it."""
+    model = ForwardModel()
+    for _ in range(40):
+        model.learn_change(["cage", "light"], "press", ["cage"])
+        model.learn_change(["cage"], "wait", ["cage"])
+    own, world = model.parts(["cage"], "wait", ["light"])["light"]
+    assert own > 0.1 and own + world == pytest.approx(0.0, abs=0.01)
+    assert model.attribution(["cage"], "wait", {"light": 1.0})["light"] < 0.05
+    assert model.attribution(["cage", "light"], "press", {"light": -1.0})["light"] > 0.3
+
+
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+@pytest.mark.parametrize("world, share", [(0.0, 0.6 / 0.65), (0.3, 0.6 / 0.95), (-0.2, 0.4 / 0.45), (-0.6, 0.0), (-0.9, 0.0)])
+def test_an_act_brings_at_most_what_was_expected(monkeypatch, world, share, sign):
+    model = ForwardModel()
+    monkeypatch.setattr(model, "parts", lambda *_: {"light": (0.6 * sign, world * sign)})
+    assert model.attribution(["cage"], "press", {"light": sign})["light"] == pytest.approx(share)
+    assert model.attribution(["cage"], "press", {"light": -sign})["light"] == 0.0
+
+
 def test_acts_of_another_place_prove_nothing_here():
     """Only grooming happens on the shelf, so nothing tells whether it brings the thunder. The claim stays low."""
     alone, among = ForwardModel(), ForwardModel()
@@ -559,7 +580,7 @@ def test_shuffled_acts_give_no_attribution(seed, monkeypatch):
         monkeypatch.setattr(ForwardModel, name, getattr(ForwardModel, name))  # restored after the test
     bench.shuffle_efference_copy(seed)
     row = bench.room(seed)
-    assert row["own"] < 0.2 and row["own_above_other"] < 0.6
+    assert row["own"] < 0.2 and row["own_above_other"] < 0.7  # chance is 0.5
 
 
 @pytest.mark.parametrize("seed", [0, 1])

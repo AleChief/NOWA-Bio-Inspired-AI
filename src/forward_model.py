@@ -107,7 +107,8 @@ class ForwardModel:
         shares = {}
         for event, (own, world) in self.parts(context, act, felt).items():
             sign = 1.0 if felt[event] >= 0.0 else -1.0
-            mine, other = max(0.0, own * sign), max(0.0, world * sign)
+            # The parts can cancel, and then nobody expected the change: an act brings at most what both expect.
+            mine, other = max(0.0, min(own * sign, (own + world) * sign)), max(0.0, world * sign)
             shares[event] = mine / (self.noise_floor + mine + other)
         return shares
 
