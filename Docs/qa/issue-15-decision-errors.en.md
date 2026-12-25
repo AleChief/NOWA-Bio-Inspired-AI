@@ -10,7 +10,7 @@
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51663987621](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51663987621), on `main` `47f746d`, ubuntu-latest, CPython 3.12) | @@PASSED@@ passed, 12 skipped |
+| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51664897279](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51664897279), on `main` `47f746d`, ubuntu-latest, CPython 3.12) | 3091 passed, 12 skipped |
 | `tests/test_issue_15_decision_errors.py` | 169 passed |
 | The same file on the code of part 2 | 139 failed, 30 passed: the run without errors, three places where the error came through in another way, and 26 that check a value part 3 only keeps |
 | `tests/test_issue_15_learning_errors.py`, with the tests of the swarm and of the sleep from section 3 | 145 passed. On the code of part 2 21 of them fail |
