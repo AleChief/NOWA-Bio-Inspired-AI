@@ -1,0 +1,49 @@
+name: trial-pairs
+on:
+  push:
+    branches: [ci/speed-pairs3]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: core-1, paths: "tests/test_[a-e]*.py"}
+          - {part: core-2, paths: "tests/test_[f-i]*.py"}
+          - {part: core-3, paths: "tests/test_[j-z]*.py"}
+          - {part: colony, paths: "Demo/Colony?chinchillas"}
+          - {part: demos, paths: "tools Demo --ignore-glob=*Colony*"}
+    name: tests ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PATHS: "${{ matrix.paths }}"}
+        run: |
+          IFS=$' '
+          python -m pytest -q $PATHS
+  speed:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12.16", "pypy3.12-v8.1.1"]
+        seed: [1, 2, 5]
+    name: speed ${{ matrix.python }} s${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: new, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {repository: burlakovmb/NOWA-Bio-Inspired-AI, ref: 0a640004fcffcb27580ee713bb17056c24142888, path: main, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - env: {PYTHONHASHSEED: "0", ORDER: "${{ matrix.seed == 1 && 'main new' || 'new main' }}"}
+        run: |
+          cp new/.github/trial/timed.py .
+          for t in $ORDER; do python timed.py $t ${{ matrix.seed }} 60 $t; done
