@@ -302,8 +302,8 @@ class Agent:
         self.labile = LabileLayer(plasticity)
         self.lost_unconsolidated = 0
         self._pending_slow_affect = []
-        # What comes next and how much of it the own act brings (issue #125). A record only: no choice reads it.
-        # None switches it off.
+        # What comes next and how much of it the own act brings (issue #125). No choice reads it. The lessons do, with
+        # learn_by_agency. None switches it off.
         self.forward_model = ForwardModel()
         self.forward_model._stable_owner = self
         self.last_self_attribution: Dict[str, float] = {}
@@ -4211,8 +4211,11 @@ class Agent:
         if bool(terminal):
             self._trajectory_closed = True
 
-    def _outcome_agency(self, episode, outcome: float) -> float:
+    def _outcome_agency(self, episode, outcome: float, asleep: bool = False) -> float:
         """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson.
+
+        The outcome is judged when it is felt, by what was known then. In a scene with something new there is nothing to
+        judge by yet: the night does it, when the model has learned the day.
 
         The act is the executed one, in the context of the episode: a rating can come later, from another place and
         under another name.
@@ -4221,12 +4224,18 @@ class Agent:
         if model is None or episode is None:
             return 1.0
         try:
-            act = getattr(episode, "executed_action", None) or getattr(episode, "replay_action_id", None)
-            agency = model.agency(getattr(episode, "context_events", None), act, outcome)
+            agency = getattr(episode, "agency", None) if asleep else None
+            if agency is None:
+                context = getattr(episode, "context_events", None)
+                act = getattr(episode, "executed_action", None) or getattr(episode, "replay_action_id", None)
+                agency = model.agency(context, act, outcome)
+                if asleep or model.can_judge(context, act):
+                    episode.agency = agency
+                elif hasattr(episode, "agency"):
+                    del episode.agency  # of an earlier rating
         except Exception:
             report_error("Agent agency", "how much of this outcome the act answers for")
             return 1.0
-        episode.agency = agency
         return agency if self.plasticity.learn_by_agency else 1.0
 
     def _sense_what_came_next(self, episode) -> None:

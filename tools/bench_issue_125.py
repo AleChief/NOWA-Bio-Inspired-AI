@@ -4,6 +4,7 @@
     python tools/bench_issue_125.py room --seeds 0-9 [--shuffled]
     python tools/bench_issue_125.py pain --seeds 0-9 [--shuffled]
     python tools/bench_issue_125.py forage --seeds 0-7 [--learn-by-agency] [--shuffled]
+    python tools/bench_issue_125.py life --seeds 0-7 [--learn-by-agency] [--shuffled]
     python tools/bench_issue_125.py colony --seed 1 [--animals 12] [--minutes 60] [--learn-by-agency] [--shuffled] [--log PATH]
 
 The bench knows the true cause of every change. The agent does not: it gets the context, the executed act and the
@@ -19,7 +20,13 @@ outcome, as from any host. Acts of ``room``, ``pain`` and ``forage`` are forced 
   chance is 0.25. ``calm``: foraging feeds. ``thunder`` and ``trap`` as in ``pain``. ``gift``: every second time food
   (0.8) falls from the sky whatever the agent does. ``feeder``: each act has its own place, foraging feeds (0.5).
   ``wasps``: the same, foraging hurts (-0.5). ``rare``: foraging always hurts (-0.5) and is one act of thirteen.
-  ``spoiled``: foraging feeds for three days and hurts (-0.8) on the fourth.
+  ``spoiled``: foraging feeds for three days and hurts (-0.8) on the fourth. ``often``: every act feeds (0.5), and nine
+  acts of twelve are foraging.
+- **life**: the agent chooses by itself, 40 acts a day, and lives with what its choice brings; acts not named bring
+  0.05. ``calm``: foraging feeds (0.5). ``blip``: it hurts (-0.8) on the fourth day only. ``turns``: it hurts from the
+  fourth day on. ``mild``: the same with 0.3 and -0.2. ``second``: ``turns``, and grooming, the next best (0.3), hurts
+  (-0.8) from the seventh day on. The row has the outcome the choice brings per act, from the change on, and for the
+  last three worlds the share of the act that turned bad last.
 - **colony**: the colony of ``tools/bench_issue_112_colony.py`` (founders with a genome, a seeded run). Own changes:
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
   stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
@@ -156,7 +163,7 @@ def cause(before: list, after: list, event: str):
     return "neighbour" if name in OTHERS and zones[0] == zones[1] else None
 
 
-FORAGE_WORLDS = ("calm", "thunder", "trap", "gift", "feeder", "wasps", "rare", "spoiled")
+FORAGE_WORLDS = ("calm", "thunder", "trap", "gift", "feeder", "wasps", "rare", "spoiled", "often")
 
 
 def forage(seed: int, learn_by_agency: bool = False, steps: int = 160, worlds=FORAGE_WORLDS) -> dict:
@@ -167,11 +174,12 @@ def forage(seed: int, learn_by_agency: bool = False, steps: int = 160, worlds=FO
         agent = build_agent(acts, seed)
         agent.plasticity.learn_by_agency = learn_by_agency
         apart = world in ("feeder", "wasps")
-        order = [(True, "forage")] + [(True, act) for act in acts[1:]] * 4 if world == "rare" else [
-            (event, act) for event in (True, False) for act in acts]
+        others = [(True, act) for act in acts[1:]]
+        order = {"rare": [(True, "forage")] + others * 4, "often": [(True, "forage")] * 9 + others}.get(
+            world, [(event, act) for event in (True, False) for act in acts])
         for step, (event, act) in enumerate(balanced(rng, order, steps)):
             context = [f"bg{i}:{rng.randrange(2)}" for i in range(3)]
-            outcome = 0.05 if act != "forage" else -0.5 if world in ("wasps", "rare") else 0.5
+            outcome = 0.05 if act != "forage" and world != "often" else -0.5 if world in ("wasps", "rare") else 0.5
             if event and world in ("thunder", "gift"):
                 context, outcome = context + [world], -0.8 if world == "thunder" else 0.8
             if act == "forage" and (world == "trap" and event or world == "spoiled" and step >= steps - NIGHT):
@@ -186,6 +194,41 @@ def forage(seed: int, learn_by_agency: bool = False, steps: int = 160, worlds=FO
             chances = quiet.thalamic_gate.last_probabilities or {}
             shares.append(chances.get("forage", 0.0) / (sum(chances.values()) or 1.0))
         row[world] = mean(shares)
+    return row
+
+
+LIVES = {  # days, the first day that counts, the act to give up, what the acts bring on a day
+    "calm": (6, 1, None, lambda day: {"forage": 0.5}),
+    "blip": (8, 3, None, lambda day: {"forage": -0.8 if day == 3 else 0.5}),
+    "turns": (7, 3, "forage", lambda day: {"forage": 0.5 if day < 3 else -0.8}),
+    "mild": (7, 3, "forage", lambda day: {"forage": 0.3 if day < 3 else -0.2}),
+    "second": (9, 6, "groom", lambda day: {"forage": 0.5 if day < 3 else -0.8, "groom": 0.3 if day < 6 else -0.8}),
+}
+
+
+def life(seed: int, learn_by_agency: bool = False, worlds=tuple(LIVES)) -> dict:
+    row = {}
+    for world in worlds:
+        days, first, bad, brings = LIVES[world]
+        rng = random.Random(seed * 31 + 3)
+        agent = build_agent(("forage", "groom", "rest", "explore"), seed)
+        agent.plasticity.learn_by_agency = learn_by_agency
+        gains, shares = [], []
+        for day in range(days):
+            outcomes = brings(day)
+            for _ in range(NIGHT):
+                context = [f"bg{i}:{rng.randrange(2)}" for i in range(3)]
+                act = agent.step(context, decision_only=True, dt=1.0)
+                if day >= first:
+                    chances = agent.thalamic_gate.last_probabilities or {act: 1.0}
+                    total = sum(chances.values()) or 1.0
+                    gains.append(sum(p * outcomes.get(name, 0.05) for name, p in chances.items()) / total)
+                    shares.append(chances.get(bad, 0.0) / total)
+                agent.commit_executed_transition(act, outcomes.get(act, 0.05), context_events=context, dt=1.0)
+            agent.sleep(cycles=2)
+        row[world] = mean(gains)
+        if bad:
+            row[f"{world}_{bad}"] = mean(shares)
     return row
 
 
@@ -268,13 +311,13 @@ def colony(args) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("bench", choices=("room", "pain", "forage", "colony"))
+    parser.add_argument("bench", choices=("room", "pain", "forage", "life", "colony"))
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="tree to measure")
-    parser.add_argument("--seeds", default="0-9", help="room, pain and forage: first-last")
+    parser.add_argument("--seeds", default="0-9", help="all but colony: first-last")
     parser.add_argument("--seed", type=int, default=1, help="colony")
     parser.add_argument("--animals", type=int, default=12)
     parser.add_argument("--minutes", type=float, default=60.0)
-    parser.add_argument("--learn-by-agency", action="store_true", help="forage and colony")
+    parser.add_argument("--learn-by-agency", action="store_true", help="forage, life and colony")
     parser.add_argument("--shuffled", action="store_true")
     parser.add_argument("--log", help="colony: write the transitions there")
     args = parser.parse_args(argv)
@@ -289,7 +332,8 @@ def main(argv=None) -> int:
         if args.shuffled:
             shuffle_efference_copy(int(first))
         seeds = range(int(first), int(final or first) + 1)
-        run = {"room": room, "pain": pain, "forage": partial(forage, learn_by_agency=args.learn_by_agency)}[args.bench]
+        run = {"room": room, "pain": pain, "forage": partial(forage, learn_by_agency=args.learn_by_agency),
+               "life": partial(life, learn_by_agency=args.learn_by_agency)}[args.bench]
         rows = [run(seed) for seed in seeds]
         row = {"seeds": args.seeds, **{key: mean([r[key] for r in rows if r[key] is not None]) for key in rows[0]},
                "by_seed": rows}

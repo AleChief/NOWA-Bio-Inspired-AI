@@ -3260,7 +3260,7 @@ class SleepManager:
         host = getattr(self, "_host_agent", None)
         agency = 1.0
         if hasattr(host, "_outcome_agency"):
-            agency = host._outcome_agency(exp, reward)
+            agency = host._outcome_agency(exp, reward, asleep=True)
         plasticity = getattr(self, "plasticity", None)
         if plasticity is None and host is not None:
             plasticity = getattr(host, "plasticity", None)
@@ -3375,7 +3375,7 @@ class SleepManager:
                 labile.decay_to(self._host_now())
             except Exception:
                 report_error("Sleep tag decay", "the decay of the waking tags before this sleep")
-        self._teach_forward_model()  # first: what the day taught decides how much each act answers for
+        self._teach_forward_model()  # first: it judges the outcomes that could not be judged awake
         batch = self._select_two_tier_batch()
         self._two_tier_batch = list(batch)
         for exp in batch:

@@ -113,24 +113,30 @@ class ForwardModel:
         return shares
 
     def agency(self, context: Iterable[str], act: Any, outcome: float) -> float:
-        """How much of this outcome the act answers for, in (0, 1]: what would not have come without it.
+        """How much of this outcome the act answers for, in (0, 1]. The world answers for what comes whatever the agent does.
 
-        For each cue the outcome without this act is the average over what else was tried there: other acts, or doing
-        nothing. A cue met with this act only says nothing about that. If no cue does, the act takes the outcome
-        whole, as without the model.
+        For each cue that is what came at least with everything else tried there: with every other act, and with doing
+        nothing. A cue met with this act only says nothing about it. If no cue does, the act takes the outcome whole,
+        as without the model. An outcome larger than expected is the world's only as far as it was expected anyway.
         """
-        command = self._command(act)
-        own = without = 0.0
-        for cue in dict.fromkeys(map(str, context or ())):
-            tried = self.rows.get(cue, {})
-            others = [weights.get(OUTCOME, 0.0) for name, weights in tried.items() if name not in ("", command)]
-            if others:
-                average = sum(others) / len(others)
-                own += tried.get(command, {}).get(OUTCOME, 0.0) * bool(command) - average
-                without += tried.get("", {}).get(OUTCOME, 0.0) + average
+        command = self._command(act) or _NOTHING
         sign = 1.0 if outcome >= 0.0 else -1.0
-        own, without = max(0.0, own * sign), max(0.0, without * sign)
-        return 1.0 - without / (self.noise_floor + own + without)
+        expected = anyway = 0.0
+        for cue in dict.fromkeys(map(str, context or ())):
+            weight = {name: weights.get(OUTCOME, 0.0) * sign for name, weights in self.rows.get(cue, {}).items()}
+            others = [value for name, value in weight.items() if name not in ("", command)]
+            if others:
+                world = weight.get("", 0.0)
+                expected += world + weight.get(command, 0.0)
+                anyway += world + min(others)
+        anyway = max(0.0, anyway)
+        return 1.0 - anyway / max(abs(outcome), self.noise_floor + max(expected, anyway))
+
+    def can_judge(self, context: Iterable[str], act: Any) -> bool:
+        """Whether every cue here is known, and one of them also with something else than this act."""
+        command = self._command(act) or _NOTHING
+        known = [self.rows.get(cue, {}) for cue in map(str, context or ())]
+        return all(known) and any(name not in ("", command) for tried in known for name in tried)
 
     def learn_change(self, context: Iterable[str], act: Any, after: Iterable[str]) -> None:
         """One lesson: the context, the executed act and the context that came next."""

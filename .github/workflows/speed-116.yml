@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, ref: "2ff8dbd0ddb5514b2b2e80377c8db01c9c0ed668", persist-credentials: false}
+        with: {fetch-depth: 0, ref: "70342ea1ef518572e4d51641080c4ce6e63197d4", persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"2ff8dbd0ddb5514b2b2e80377c8db01c9c0ed668"}')[matrix.tree] }}
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"70342ea1ef518572e4d51641080c4ce6e63197d4"}')[matrix.tree] }}
           path: tree
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "2ff8dbd0ddb5514b2b2e80377c8db01c9c0ed668", path: tree, persist-credentials: false}
+        with: {ref: "70342ea1ef518572e4d51641080c4ce6e63197d4", path: tree, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "47f746d4eeffceb4920437b447bb55c6273ee09e", path: main, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -89,3 +89,40 @@ jobs:
           python tools/bench_issue_125.py colony --minutes 60 --log log.jsonl $ARGS
       - uses: actions/upload-artifact@v4
         with: {name: "log-${{ matrix.name }}", path: tree/log.jsonl}
+  small:
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ["0-5", "6-11", "12-17", "18-23"]
+        mode: ["", "--learn-by-agency"]
+    name: small ${{ matrix.seeds }} ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "70342ea1ef518572e4d51641080c4ce6e63197d4", path: tree, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - working-directory: tree
+        env: {PYTHONHASHSEED: "0", ARGS: "--seeds ${{ matrix.seeds }} ${{ matrix.mode }}"}
+        run: |
+          IFS=$' '
+          python tools/bench_issue_125.py forage $ARGS & python tools/bench_issue_125.py life $ARGS & wait
+  mutants:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    name: mutants ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "70342ea1ef518572e4d51641080c4ce6e63197d4", path: tree, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r tree/requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PYTHONHASHSEED: "0"}
+        run: python .github/speed-116/mutants.py tree ${{ matrix.part }} 4

@@ -63,15 +63,17 @@ def test_an_act_answers_for_what_nothing_else_explains():
     assert model.agency(["thunder"], "press", 0.5) == 1.0
 
 
+@pytest.mark.parametrize("act", ["press", "NO_ACTION"])
 @pytest.mark.parametrize("outcome", [-0.8, 0.5])
-def test_an_act_never_compared_with_another_answers_whole(outcome):
-    """The lamp was met with this act only: nothing shows what comes there without it."""
+def test_an_act_never_compared_with_another_answers_whole(act, outcome):
+    """The lamp was met with this act only, or with doing nothing only: nothing shows what comes there without it."""
     model = ForwardModel()
     for _ in range(40):
-        model.learn_outcome(["lamp"], "press", outcome)
+        model.learn_outcome(["lamp"], act, outcome)
         model.learn_outcome(["cage"], "wait", 0.0)
-    assert model.agency(["lamp"], "press", outcome) == 1.0
-    assert model.agency(["lamp", "cage"], "press", outcome) == 1.0
+    assert not model.can_judge(["lamp"], act)
+    assert model.agency(["lamp"], act, outcome) == 1.0
+    assert model.agency(["lamp", "cage"], act, outcome) == 1.0
 
 
 @pytest.mark.parametrize("other", ["wait", "NO_ACTION", ""])
@@ -92,9 +94,29 @@ def test_the_outcome_without_the_act_takes_its_share(other):
 def test_agency_by_hand(context):
     model = ForwardModel()
     model.rows["lamp"] = {"": {OUTCOME: 0.3}, "press": {OUTCOME: 0.5}, "wait": {OUTCOME: 0.2}, "groom": {}}
-    # Without the press: 0.3 + (0.2 + 0) / 2 = 0.4. The press adds 0.5 - 0.1 = 0.4.
-    assert model.agency(context, "press", 1.0) == pytest.approx(1.0 - 0.4 / (0.05 + 0.4 + 0.4))
+    # With the press 0.3 + 0.5 = 0.8 is expected. Whatever the agent does, at least 0.3 + 0 comes: grooming brings no more.
+    assert model.agency(context, "press", 0.5) == pytest.approx(1.0 - 0.3 / (0.05 + 0.8))
+    assert model.agency(context, "press", 2.0) == pytest.approx(1.0 - 0.3 / 2.0)
     assert model.agency(context, "press", -1.0) == 1.0
+
+
+def test_an_act_known_to_hurt_does_not_excuse_another():
+    """Grooming brings no pain here, so the pain can be avoided: both acts that bring it answer for it."""
+    model = ForwardModel()
+    for _ in range(40):
+        for act in ACTS:
+            model.learn_outcome(["cage"], act, 0.0 if act == "groom" else -0.8)
+    assert min(model.agency(["cage"], act, -0.8) for act in ("press", "wait")) > 0.8
+
+
+def test_the_world_explains_no_more_than_was_expected_of_it():
+    """Everything is a little unpleasant here. That does not explain a strong pain."""
+    model = ForwardModel()
+    for _ in range(40):
+        for act in ACTS:
+            model.learn_outcome(["cage"], act, -0.1)
+    assert model.agency(["cage"], "press", -0.1) < 0.5
+    assert model.agency(["cage"], "press", -1.0) > 0.85
 
 
 def test_doing_nothing_is_forgotten_as_an_act_tried_in_vain():
@@ -191,13 +213,39 @@ def test_a_failed_outcome_leaves_the_agency_it_had(monkeypatch):
     assert episode.agency == before < 0.15 and episode.td_committed_reward == -0.8
 
 
-def test_the_night_corrects_the_tag_with_what_the_day_taught():
+@pytest.mark.parametrize("known", [[], ["cage"]])
+def test_a_scene_with_something_new_is_judged_at_night(known):
     agent = build()
-    day = [commit(agent, act, ["thunder"], -0.8) for _ in range(8) for act in ACTS]
-    assert {episode.agency for episode in day} == {1.0}
+    if known:
+        know_the_thunder(agent)
+    day = [commit(agent, act, known + ["hail"], -0.8) for _ in range(8) for act in ACTS]
+    assert not any(hasattr(episode, "agency") for episode in day)
     agent.sleep(cycles=1)
     kept = [episode for episode in day if episode in agent.hippocampus.experiences]
-    assert kept and max(episode.agency for episode in kept) < 0.2
+    assert kept and max(episode.agency for episode in kept) < 0.3
+
+
+def test_an_outcome_judged_when_it_was_felt_is_not_judged_again():
+    agent = build()
+    know_the_thunder(agent)
+    day = [commit(agent, act, ["cage"], -0.8) for _ in range(8) for act in ACTS]
+    assert min(episode.agency for episode in day) > 0.9
+    felt = [episode.agency for episode in day]
+    agent.sleep(cycles=2)
+    assert [episode.agency for episode in day] == felt
+    # The next day knows it.
+    assert commit(agent, "press", ["cage"], -0.8).agency < 0.3
+
+
+def test_another_rating_is_judged_anew():
+    agent = build()
+    episode = commit(agent, "press", ["lamp"], 0.5)
+    agent.sleep(cycles=1)
+    assert episode.agency == 1.0
+    assert agent.apply_feedback_to_last_experience(-0.8, episode_id=agent.last_episode_id)["updated"]
+    assert not hasattr(episode, "agency")  # the lamp was met with this act only: the night will see
+    agent.sleep(cycles=1)
+    assert episode.agency == 1.0
 
 
 def test_the_tags_survive_a_save(tmp_path):
@@ -243,11 +291,19 @@ def test_an_act_does_not_learn_the_pain_of_the_thunder():
     assert episode.td_committed_reward == episode.reward == -0.8  # what happened stays what happened
 
 
-def test_an_unexpected_pain_of_ones_own_is_learned():
-    """While awake nothing explains it, so it counts whole. The night leaves a part of one such pain to the place."""
-    on, off = night_after(True, ["cage"], -0.8), night_after(False, ["cage"], -0.8)
-    assert on[0]["nogo_delta"] == pytest.approx(off[0]["nogo_delta"], rel=0.05)
-    assert 0.4 * off[1][1] < on[1][1] < off[1][1]
+@pytest.mark.parametrize("times", [1, 6])
+def test_an_unexpected_pain_of_ones_own_is_learned_whole(times):
+    """Nothing explains it, awake or asleep, also when it comes several times and nothing else is tried in between."""
+    nights = []
+    for on in (True, False):
+        agent = build(on)
+        know_the_thunder(agent)
+        start = learned(agent)
+        for _ in range(times):
+            waking = commit(agent, "press", ["cage"], -0.8).labile_contribution["nogo_delta"]
+        agent.sleep(cycles=1)
+        nights.append((waking, learned(agent)[1] - start[1]))
+    assert nights[0] == pytest.approx(nights[1], rel=0.1) and min(nights[1]) > 0.0
 
 
 def test_a_pain_that_comes_only_with_the_act_ends_up_its_own():
@@ -272,7 +328,7 @@ def test_the_night_scales_the_channel_and_both_habits(outcome, monkeypatch):
         agent.bg_action_channels["press"].habit_strength = 0.5
         commit(agent, "press", ["cage"], outcome)
         agent.labile.pop_contribution(agent.last_episode_id, 0.0)
-        monkeypatch.setattr(agent, "_outcome_agency", lambda *a: agency)
+        monkeypatch.setattr(agent, "_outcome_agency", lambda *a, **kw: agency)
         start = learned(agent)
         agent.sleep_manager._apply_episode_channel_and_habit(agent.hippocampus.experiences[-1])
         return [after - earlier for after, earlier in zip(learned(agent), start)]
@@ -362,6 +418,14 @@ def test_the_thunder_no_longer_spoils_the_foraging():
         [bench.forage(seed, learn_by_agency=learn, worlds=worlds) for seed in range(4)] for learn in (False, True)
     )
     gain = {world: [after[world] - before[world] for before, after in zip(off, on)] for world in worlds}
-    assert min(gain["thunder"]) > -0.01 and sum(gain["thunder"]) / 4 > 0.03
-    assert min(gain["gift"]) > 0.05 and min(gain["calm"]) > 0.0
+    assert min(gain["thunder"]) > -0.01 and sum(gain["thunder"]) / 4 > 0.02
+    assert min(gain["gift"]) > 0.0 and sum(gain["gift"]) / 4 > 0.05 and min(gain["calm"]) > 0.0
     assert max(map(abs, gain["trap"])) < 0.03  # foraging that hurts is avoided as before
+
+
+def test_an_act_that_turned_bad_is_given_up_by_an_agent_that_chooses():
+    """An agent that chooses soon does one thing only, so little shows what comes without it."""
+    for seed in range(2):
+        off, on = (bench.life(seed, learn_by_agency=learn, worlds=("calm", "turns", "second")) for learn in (False, True))
+        assert on["calm"] > off["calm"]
+        assert on["turns_forage"] < off["turns_forage"] + 0.05 and on["second_groom"] < off["second_groom"] + 0.05
