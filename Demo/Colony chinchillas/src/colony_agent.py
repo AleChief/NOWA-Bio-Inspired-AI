@@ -3650,6 +3650,10 @@ class ChinchillaAgent(Agent):
         known.position_confidence = 1.0
         known.relationship_type = "acquaintance"
 
+    def _perceived_contact(self) -> str | None:
+        contact = next((other for other in self.perceived_others if other.category == "contact"), None)
+        return None if contact is None else str(contact.agent_id)
+
     def _is_offer_available(self, offer_type: str) -> bool:
         return self.sim_time >= self._offer_cooldowns.get(offer_type, -1.0)
 
