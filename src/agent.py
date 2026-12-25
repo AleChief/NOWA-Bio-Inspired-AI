@@ -461,6 +461,7 @@ class Agent:
         import time
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        self._sensed_contact = ""
         if not decision_only:
             # If this step fails, a rating that follows must not reach the episode of an earlier step.
             self.last_episode_id = None
@@ -1095,6 +1096,7 @@ class Agent:
         terminal: bool = False,
         effective_modulation: dict = None,
         dt: Optional[float] = None,
+        contact_id: Optional[str] = None,
     ) -> Optional[str]:
         """Store the executed action and, when the reward is known, tag it.
 
@@ -1105,11 +1107,14 @@ class Agent:
         not changed. A later feedback call with the same reward is a no-op,
         addressed by episode id. ``dt`` advances the host clock; omitted
         ``dt`` does not read the wall clock (the paired ``step`` already did).
+        ``contact_id`` names another agent that this one perceived in contact
+        when it sensed ``context_events``. The previous episode keeps it.
         """
         if dt is not None:
             self._advance_host_clock(dt, wall_fallback=False)
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        self._sensed_contact = str(contact_id or "")
         self.last_episode_id = None  # see step
         context_events = list(context_events or [])
         path = Path()
@@ -4206,10 +4211,6 @@ class Agent:
         if bool(terminal):
             self._trajectory_closed = True
 
-    def _perceived_contact(self) -> Optional[str]:
-        """Id of another agent this one perceives in contact right now. A host with bodies overrides it."""
-        return None
-
     def _outcome_agency(self, context_events, action_id: str, outcome: float, episode) -> float:
         """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson."""
         model = getattr(self, "forward_model", None)
@@ -4250,7 +4251,8 @@ class Agent:
                 previous.context_events, previous.executed_action, sensed_change(previous.context_events, felt)
             )
             previous.self_attribution = self.last_self_attribution
-            previous.contact_at_change = self._perceived_contact()
+            if getattr(self, "_sensed_contact", ""):
+                previous.contact_at_change = self._sensed_contact
         except Exception:
             report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
 

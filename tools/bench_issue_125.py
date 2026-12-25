@@ -18,7 +18,8 @@ outcome, as from any host. Acts of ``room``, ``pain`` and ``forage`` are forced 
 - **forage**: 160 forced acts, then the share of foraging in the choice of the agent on a quiet day; four acts, so
   chance is 0.25. ``calm``: foraging feeds. ``thunder`` and ``trap`` as in ``pain``. ``gift``: every second time food
   (0.8) falls from the sky whatever the agent does. ``feeder``: each act has its own place, foraging feeds (0.5).
-  ``wasps``: the same, foraging hurts (-0.5).
+  ``wasps``: the same, foraging hurts (-0.5). ``rare``: foraging always hurts (-0.5) and is one act of thirteen.
+  ``spoiled``: foraging feeds for three days and hurts (-0.8) on the fourth.
 - **colony**: the colony of ``tools/bench_issue_112_colony.py`` (founders with a genome, a seeded run). Own changes:
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
   stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
@@ -158,17 +159,19 @@ def cause(before: list, after: list, event: str):
 def forage(seed: int, learn_by_agency: bool = False, steps: int = 160) -> dict:
     acts = ("forage", "groom", "rest", "explore")
     row = {}
-    for world in ("calm", "thunder", "trap", "gift", "feeder", "wasps"):
+    for world in ("calm", "thunder", "trap", "gift", "feeder", "wasps", "rare", "spoiled"):
         rng = random.Random(seed * 31)
         agent = build_agent(acts, seed)
         agent.plasticity.learn_by_agency = learn_by_agency
         apart = world in ("feeder", "wasps")
-        for step, (event, act) in enumerate(balanced(rng, [(e, act) for e in (True, False) for act in acts], steps)):
+        order = [(True, "forage")] + [(True, act) for act in acts[1:]] * 4 if world == "rare" else [
+            (event, act) for event in (True, False) for act in acts]
+        for step, (event, act) in enumerate(balanced(rng, order, steps)):
             context = [f"bg{i}:{rng.randrange(2)}" for i in range(3)]
-            outcome = 0.05 if act != "forage" else -0.5 if world == "wasps" else 0.5
+            outcome = 0.05 if act != "forage" else -0.5 if world in ("wasps", "rare") else 0.5
             if event and world in ("thunder", "gift"):
                 context, outcome = context + [world], -0.8 if world == "thunder" else 0.8
-            if event and world == "trap" and act == "forage":
+            if act == "forage" and (world == "trap" and event or world == "spoiled" and step >= steps - NIGHT):
                 outcome = -0.8
             agent.commit_executed_transition(act, outcome, context_events=context + [f"at:{act}"] * apart, dt=1.0)
             if step % NIGHT == NIGHT - 1:

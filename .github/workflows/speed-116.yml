@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, ref: "ef5b9cdf36d018e97ff643d881ffbcacd3610200", persist-credentials: false}
+        with: {fetch-depth: 0, ref: "4b5f75f38ea08c1b8cd082859c39a39f89fd8cf3", persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.12.16"]
-        tree: [main, all]
+        tree: [all]
         seed: [1, 2]
     name: ${{ matrix.python }} ${{ matrix.tree }} s${{ matrix.seed }} m60
     runs-on: ubuntu-latest
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"ef5b9cdf36d018e97ff643d881ffbcacd3610200"}')[matrix.tree] }}
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"4b5f75f38ea08c1b8cd082859c39a39f89fd8cf3"}')[matrix.tree] }}
           path: tree
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "ef5b9cdf36d018e97ff643d881ffbcacd3610200", path: tree, persist-credentials: false}
+        with: {ref: "4b5f75f38ea08c1b8cd082859c39a39f89fd8cf3", path: tree, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "47f746d4eeffceb4920437b447bb55c6273ee09e", path: main, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -86,4 +86,6 @@ jobs:
         env: {PYTHONHASHSEED: "0", ARGS: "${{ matrix.args }}"}
         run: |
           IFS=$' '
-          python tools/bench_issue_125.py colony --minutes 60 $ARGS
+          python tools/bench_issue_125.py colony --minutes 60 --log log.jsonl $ARGS
+      - uses: actions/upload-artifact@v4
+        with: {name: "log-${{ matrix.name }}", path: tree/log.jsonl}

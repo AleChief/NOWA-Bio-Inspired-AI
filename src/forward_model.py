@@ -56,7 +56,7 @@ class ForwardModel:
     # weights go first, and of the rows without weights those not met for longest.
     idle_grace_nights = 3
     idle_decay_per_night = 0.15
-    capacity = 8192
+    capacity = 4096
 
     def __init__(self):
         self.rows: Dict[str, Dict[str, Dict[str, float]]] = {}
