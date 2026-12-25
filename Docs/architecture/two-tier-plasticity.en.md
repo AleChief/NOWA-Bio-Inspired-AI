@@ -66,6 +66,7 @@ Only the sleep path opens the guard for learning. `SleepManager._apply_replay_td
 - `temporal_chains`
 - `strategies` (external strategy weights, selector `strategy_weight` metadata, `bg_learning_rate`, neuromodulator baselines, serialized `PlasticityConfig`)
 - `slow_affect` (background, semantic emotions, emotional memory, expectations, conflict outcome stats — timestamps stripped)
+- `forward_model` (what follows an act and how much of it the act brings, issue #125)
 
 **Not** in the fingerprint: labile offsets, hippocampal episodes, fast affect state, live neuromodulator levels, host clock, RNG.
 
@@ -78,7 +79,7 @@ Only the sleep path opens the guard for learning. `SleepManager._apply_replay_td
 3. **Sleep** when your application’s schedule says so: `agent.sleep(cycles=...)`. Without sleep, stable memory never updates (by design).
 4. **Register channels** for new actions: `register_action_channel(action_id)` (stable seeding under `initializing()`).
 5. **After load**, wrap any manual stable seeding in `with initializing(): ...`.
-6. **Tests / CI:** set `NOWA_STRICT_LEARNING=1` to catch accidental stable writes while awake, and `NOWA_STRICT_ERRORS=1` to catch errors that take away a learning step.
+6. **Tests / CI:** set `NOWA_STRICT_LEARNING=1` to catch accidental stable writes while awake, and `NOWA_STRICT_ERRORS=1` to catch errors that take away a learning step or an input of a decision.
 
 `PlasticityConfig` is persisted in agent save/load with the labile layer and host clock.
 
