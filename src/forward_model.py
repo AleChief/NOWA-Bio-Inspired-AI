@@ -17,7 +17,7 @@ The model is stable memory. It learns only in sleep, from the episodes of the da
 value and no replay reads it.
 """
 
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from learning_guard import guard_owned_writer
 
@@ -26,9 +26,6 @@ OUTCOME = "<outcome>"
 
 # No motor command, no efference copy: only the world part can explain what comes next.
 _NO_COMMAND = ("", "NO_ACTION")
-
-Row = Tuple[str, str]
-
 
 def sensed_change(before: Iterable[str], after: Iterable[str]) -> Dict[str, float]:
     """Events that came (+1) and went (-1) between two contexts."""
@@ -42,69 +39,62 @@ def sensed_change(before: Iterable[str], after: Iterable[str]) -> Dict[str, floa
 class ForwardModel:
     """Local delta rule over the cues that are present.
 
-    A row is one input: ``("", cue)`` for the world part, ``(act, cue)`` for the own part. It holds the weights to the
-    events it predicts.
+    ``rows[cue][act]`` holds the weights to the events that this cue predicts together with this act. The act ``""``
+    is the world part.
     """
 
     learning_rate = 0.3
     # Attribution = own / (noise_floor + own + world). A change nothing predicted is not claimed as one's own.
     noise_floor = 0.05
+    # A smaller step makes no new connection, and a smaller weight is dropped at the end of the night.
+    weight_floor = 0.002
     # Forgetting, once a night, by the rule of the cortex (issue #112): a row not met for more than idle_grace_nights
-    # fades, and a weight below prune_weight is dropped. Above capacity the smallest weights go first.
+    # fades. Above capacity the smallest weights go first.
     idle_grace_nights = 3
     idle_decay_per_night = 0.15
-    prune_weight = 0.01
     capacity = 8192
 
     def __init__(self):
-        self.rows: Dict[Row, Dict[str, float]] = {}
-        self.last_met: Dict[Row, int] = {}
+        self.rows: Dict[str, Dict[str, Dict[str, float]]] = {}
+        self.last_met: Dict[Tuple[str, str], int] = {}
         self.night = 0
+        self._new_weights = 0
 
     @staticmethod
     def _command(act: Any) -> str:
         act = str(act or "")
         return "" if act in _NO_COMMAND else act
 
-    def _active(self, context: Iterable[str], act: Any) -> List[Row]:
-        cues = list(dict.fromkeys(map(str, context or ())))
-        command = self._command(act)
-        rows = [("", cue) for cue in cues]
-        if command:
-            rows += [(command, cue) for cue in cues]
-        return rows
-
-    def _sum(self, rows: Iterable[Row], event: str) -> float:
-        total = 0.0
-        for row in rows:
-            weights = self.rows.get(row)
-            if weights:
-                total += weights.get(event, 0.0)
-        return total
-
     def predict(self, context: Iterable[str], act: Any) -> Dict[str, float]:
-        """Expected change of every event these rows know, and the expected outcome under ``OUTCOME``."""
+        """Expected change of every event these cues know, and the expected outcome under ``OUTCOME``."""
         expected: Dict[str, float] = {}
-        for row in self._active(context, act):
-            for event, weight in self.rows.get(row, {}).items():
-                expected[event] = expected.get(event, 0.0) + weight
+        command = self._command(act)
+        for cue in dict.fromkeys(map(str, context or ())):
+            tried = self.rows.get(cue, {})
+            for part in ("", command) if command else ("",):
+                for event, weight in tried.get(part, {}).items():
+                    expected[event] = expected.get(event, 0.0) + weight
         return expected
 
     def parts(self, context: Iterable[str], act: Any, events: Iterable[str]) -> Dict[str, Tuple[float, float]]:
-        """``{event: (own, world)}``.
+        """``{event: (own, world)}``; the two add up to the prediction.
 
-        Own is what this act adds to what would come otherwise, averaged over the acts the agent knows and doing
-        nothing. World is the rest of the prediction.
+        Own is what this act adds to what would come otherwise: the average over the acts tried with the same cue and
+        doing nothing. Without a command, or with a cue the act was never tried with, there is no own part.
         """
-        cues = list(dict.fromkeys(map(str, context or ())))
         command = self._command(act)
-        acts = {name for name, _cue in self.rows if name}
+        cues = [self.rows.get(cue, {}) for cue in dict.fromkeys(map(str, context or ()))]
         result = {}
         for event in events:
-            added = {name: self._sum(((name, cue) for cue in cues), event) for name in sorted(acts)}
-            otherwise = sum(added.values()) / (len(added) + 1)
-            world = self._sum((("", cue) for cue in cues), event) + otherwise
-            result[event] = (added.get(command, 0.0) - otherwise, world)
+            own = world = 0.0
+            for tried in cues:
+                world += tried.get("", {}).get(event, 0.0)
+                if command and command in tried:
+                    added = [weights.get(event, 0.0) for name, weights in tried.items() if name]
+                    otherwise = sum(added) / (len(added) + 1)
+                    own += tried[command].get(event, 0.0) - otherwise
+                    world += otherwise
+            result[event] = (own, world)
         return result
 
     def attribution(self, context: Iterable[str], act: Any, felt: Dict[str, float]) -> Dict[str, float]:
@@ -119,63 +109,79 @@ class ForwardModel:
     def learn_change(self, context: Iterable[str], act: Any, after: Iterable[str]) -> None:
         """One lesson: the context, the executed act and the context that came next."""
         context = list(context or ())
-        target = {event: 0.0 for event in self.predict(context, act) if event != OUTCOME}
-        target.update(sensed_change(context, after))
-        self._learn(context, act, target)
+        expected = self.predict(context, act)
+        error = {event: -value for event, value in expected.items() if event != OUTCOME}
+        for event, change in sensed_change(context, after).items():
+            error[event] = change - expected.get(event, 0.0)
+        self._learn(context, act, error)
 
     def learn_outcome(self, context: Iterable[str], act: Any, outcome: float) -> None:
-        self._learn(context, act, {OUTCOME: float(outcome)})
+        self._learn(context, act, {OUTCOME: float(outcome) - self.predict(context, act).get(OUTCOME, 0.0)})
 
-    def _learn(self, context: Iterable[str], act: Any, target: Dict[str, float]) -> None:
+    def _learn(self, context: Iterable[str], act: Any, error: Dict[str, float]) -> None:
+        """One error for all active rows: they share the step, and so they compete for the explanation."""
         if not guard_owned_writer(self, "ForwardModel.learn"):
             return
-        active = self._active(context, act)
-        if not active:
-            return
-        rate = self.learning_rate / len(active)
-        steps = {event: rate * (value - self._sum(active, event)) for event, value in target.items()}
-        for row in active:
-            weights = self.rows.setdefault(row, {})
-            self.last_met[row] = self.night
-            for event, step in steps.items():
-                if step:
-                    weights[event] = weights.get(event, 0.0) + step
+        command = self._command(act)
+        cues = list(dict.fromkeys(map(str, context or ())))
+        active = [(cue, part) for part in (("", command) if command else ("",)) for cue in cues]
+        for cue, part in active:
+            weights = self.rows.setdefault(cue, {}).setdefault(part, {})
+            self.last_met[cue, part] = self.night
+            for event, value in error.items():
+                step = self.learning_rate * value / len(active)
+                if event in weights:
+                    weights[event] += step
+                elif abs(step) >= self.weight_floor:
+                    weights[event] = step
+                    self._new_weights += 1
+        if self.capacity and self._new_weights > self.capacity:
+            self._keep_strongest()
 
     def close_night(self) -> Dict[str, int]:
         """Forget: fade the rows not met for long, drop what is too weak, keep at most ``capacity`` weights."""
         if not guard_owned_writer(self, "ForwardModel.close_night"):
             return {}
         before = self.size()
-        for row, weights in list(self.rows.items()):
-            idle = self.night - self.last_met.get(row, self.night)
-            fade = 1.0 - self.idle_decay_per_night if idle > self.idle_grace_nights else 1.0
-            kept = {event: weight * fade for event, weight in weights.items() if abs(weight * fade) >= self.prune_weight}
-            if kept or idle <= self.idle_grace_nights:
-                self.rows[row] = kept
-            else:
-                del self.rows[row]
-                self.last_met.pop(row, None)
         self._keep_strongest()
+        for cue, tried in list(self.rows.items()):
+            for part, weights in list(tried.items()):
+                idle = self.night - self.last_met.get((cue, part), self.night)
+                fade = 1.0 - self.idle_decay_per_night if idle > self.idle_grace_nights else 1.0
+                kept = {
+                    event: weight * fade for event, weight in weights.items() if abs(weight * fade) >= self.weight_floor
+                }
+                if kept:
+                    tried[part] = kept
+                else:
+                    del tried[part]
+                    self.last_met.pop((cue, part), None)
+            if not tried:
+                del self.rows[cue]
         self.night += 1
         return {"forward_weights": self.size(), "forward_forgotten": before - self.size()}
 
     def _keep_strongest(self) -> None:
+        self._new_weights = 0
         excess = self.size() - int(self.capacity or 0)
         if not self.capacity or excess <= 0:
             return
-        weakest = sorted((abs(weight), row, event) for row, weights in self.rows.items() for event, weight in weights.items())
-        for _weight, row, event in weakest[:excess]:
-            del self.rows[row][event]
+        weakest = sorted(
+            (abs(weight), cue, part, event)
+            for cue, tried in self.rows.items() for part, weights in tried.items() for event, weight in weights.items()
+        )
+        for _weight, cue, part, event in weakest[:excess]:
+            del self.rows[cue][part][event]
 
     def size(self) -> int:
-        return sum(map(len, self.rows.values()))
+        return sum(len(weights) for tried in self.rows.values() for weights in tried.values())
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "night": self.night,
             "rows": [
-                [act, cue, self.last_met.get((act, cue), self.night), dict(weights)]
-                for (act, cue), weights in sorted(self.rows.items())
+                [cue, part, self.last_met.get((cue, part), self.night), dict(weights)]
+                for cue, tried in self.rows.items() for part, weights in tried.items()
             ],
         }
 
@@ -185,8 +191,8 @@ class ForwardModel:
         model = cls()
         data = data or {}
         model.night = int(data.get("night", 0))
-        for act, cue, met, weights in data.get("rows", ()):
-            row = (str(act), str(cue))
-            model.rows[row] = {str(event): float(weight) for event, weight in weights.items()}
-            model.last_met[row] = int(met)
+        for cue, part, met, weights in data.get("rows", ()):
+            row = {str(event): float(weight) for event, weight in weights.items()}
+            model.rows.setdefault(str(cue), {})[str(part)] = row
+            model.last_met[str(cue), str(part)] = int(met)
         return model

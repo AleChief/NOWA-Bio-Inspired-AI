@@ -3404,7 +3404,7 @@ class SleepManager:
                     model.learn_change(context, act, felt)
                     followed = True
                     exp.forward_learned = (followed, learned_revision)
-                if getattr(exp, "td_outcome_committed", False) and learned_revision != revision:
+                if revision != learned_revision:  # 0: no outcome is known
                     model.learn_outcome(context, act, exp.td_committed_reward)
                     exp.forward_learned = (followed, revision)
             except Exception:

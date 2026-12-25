@@ -16,7 +16,7 @@ outcome, as from any host. Acts of ``room`` and ``pain`` are forced and come in 
   pain after foraging.
 - **colony**: the colony of ``tools/bench_issue_112_colony.py`` (founders with a genome, a seeded run). Own changes:
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
-  stranger that came or went while the animal stayed in its zone. ``log_sha256`` covers one line per transition:
+  stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
   the animal, the context, the act, who chose it, the uncertainty of the choice, the next context, the attribution.
   Two calls with one seed give one hash. ``--root`` runs another checkout, also one without a forward model.
 
@@ -159,7 +159,7 @@ def colony(args) -> dict:
     animal_class = bench.ChinchillaAgent
     commit = animal_class.commit_executed_transition
     lines, last = [], {}
-    shares, acts, sources, uncertainty = defaultdict(list), Counter(), Counter(), []
+    shares, acts, sources, uncertainty, taught = defaultdict(list), Counter(), Counter(), [], Counter()
 
     def logged(self, action, reward=None, **kwargs):
         result = commit(self, action, reward, **kwargs)
@@ -176,9 +176,11 @@ def colony(args) -> dict:
         if previous is not None:
             share = dict(getattr(self, "last_self_attribution", {}))
             lines.append(json.dumps([previous, context, share], sort_keys=True))
+            nights = getattr(getattr(self, "forward_model", None), "night", 0)
+            taught[nights > 0] += 1
             for event, value in share.items():
                 truth = cause(previous["context"], context, event)
-                if truth:
+                if truth and nights:
                     shares[truth].append(value)
         return result
 
@@ -198,7 +200,7 @@ def colony(args) -> dict:
     return {
         "seed": args.seed, "animals": args.animals, "minutes": args.minutes,
         **{key: row.get(key) for key in ("digest", "births", "deaths", "mean_stress")},
-        "transitions": len(lines), "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
+        "transitions": len(lines), "after_first_night": taught[True], "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
         "attribution": {name: [mean(values), len(values)] for name, values in sorted(shares.items())},
         "acts": {name: round(count / total, 4) for name, count in acts.most_common()},
         "chosen_by": {name: round(count / total, 4) for name, count in sources.most_common()},
