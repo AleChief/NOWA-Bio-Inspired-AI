@@ -2,9 +2,9 @@
 
 Русская версия: [self-model-roadmap.ru.md](self-model-roadmap.ru.md)
 
-This is the specification that phase 0 of #125 asks for, together with phase 1. Phases 2–5 are described in the issue; only their inputs are fixed here.
+This is the specification that phase 0 of #125 asks for, together with phase 1 and the learning part of phase 2 (section 11). The rest is described in the issue; only its inputs are fixed here.
 
-Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`. Bench: `tools/bench_issue_125.py`. Results: [QA report](../qa/issue-125-forward-model.en.md).
+Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`. Bench: `tools/bench_issue_125.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md).
 
 ---
 
@@ -127,7 +127,7 @@ The issue leaves ten decisions open. This phase follows the answers proposed in 
 
 A cue met with this act only says nothing about the outcome without it and does not count. If no cue does, the agency is `1`: the act takes the outcome whole, as without the model. For this the model remembers doing nothing as tried, by the same rule as an act that changed nothing (section 4).
 
-**When.** The outcome is judged when it is felt, by what was known then, and the night takes this over. If the scene has a cue the model has not met, or nothing to compare the act with, the lesson counts whole while awake and the tag stays open. The night judges it after the model has learned the day.
+**When.** The outcome is judged when it is felt, by what was known then, and the night takes this over. If the scene has a cue the model has not met, or nothing to compare the act with, the tag stays open, and the night judges after the model has learned the day. Until then the known cues weigh the waking lesson: a known cause leaves little for a new one, and if nothing is known the lesson counts whole.
 
 The act is the executed one, in the context of its episode, also when the rating comes later, from another place or under another name.
 

@@ -68,7 +68,9 @@ m(C,'contact not in the save','                "contact": commit.get("contact"),
 m(C,'contact not from the save','                "contact": raw.get("contact"),\n','')
 m(C,'direct commit without contact','                contact_id=self._perceived_contact(),\n                decided','                decided')
 m(A,'agency not undone','        "td_error_snapshot",\n        "agency",\n','        "td_error_snapshot",\n')
-m(A,'named act rated','act = getattr(episode, "executed_action", None) or getattr','act = getattr')
+m(A,'named act rated','act = getattr(episode, "executed_action", None) or self','act = self')
+m(A,'path not read','or self._extract_action_id_from_experience(episode)\n                agency','or getattr(episode, "replay_action_id", None)\n                agency')
+m(A,'new scene whole awake','                elif hasattr(episode, "agency"):\n                    del episode.agency  # of an earlier rating\n','                else:\n                    agency = 1.0\n                    if hasattr(episode, "agency"):\n                        del episode.agency\n')
 m(A,'contact needs a model','        if awaited is None or not isinstance(memory','        if model is None or awaited is None or not isinstance(memory')
 W=4; dirs=[]
 for i in range(W):

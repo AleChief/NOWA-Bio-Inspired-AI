@@ -4214,8 +4214,8 @@ class Agent:
     def _outcome_agency(self, episode, outcome: float, asleep: bool = False) -> float:
         """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson.
 
-        The outcome is judged when it is felt, by what was known then. In a scene with something new there is nothing to
-        judge by yet: the night does it, when the model has learned the day.
+        The outcome is judged when it is felt, by what was known then. With something new in the scene this is a guess
+        from the known cues: the tag stays open, and the night judges, when the model has learned the day.
 
         The act is the executed one, in the context of the episode: a rating can come later, from another place and
         under another name.
@@ -4227,7 +4227,7 @@ class Agent:
             agency = getattr(episode, "agency", None) if asleep else None
             if agency is None:
                 context = getattr(episode, "context_events", None)
-                act = getattr(episode, "executed_action", None) or getattr(episode, "replay_action_id", None)
+                act = getattr(episode, "executed_action", None) or self._extract_action_id_from_experience(episode)
                 agency = model.agency(context, act, outcome)
                 if asleep or model.can_judge(context, act):
                     episode.agency = agency

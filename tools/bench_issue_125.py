@@ -31,6 +31,7 @@ outcome, as from any host. Acts of ``room``, ``pain`` and ``forage`` are forced 
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
   stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
   the animal, the context, the act, who chose it, the uncertainty of the choice, the next context, the attribution.
+  ``mean_agency`` is read while awake and counts an outcome left to the night as 1.
   Two calls with one seed give one hash. ``--root`` runs another checkout, also one without a forward model.
 
 ``--learn-by-agency`` switches on ``PlasticityConfig.learn_by_agency`` (phase 2).
@@ -321,6 +322,8 @@ def main(argv=None) -> int:
     parser.add_argument("--shuffled", action="store_true")
     parser.add_argument("--log", help="colony: write the transitions there")
     args = parser.parse_args(argv)
+    if args.learn_by_agency and args.bench in ("room", "pain"):
+        parser.error("--learn-by-agency is for forage, life and colony")
     if os.environ.get("PYTHONHASHSEED") != "0":
         return subprocess.call([sys.executable, *sys.argv], env=dict(os.environ, PYTHONHASHSEED="0"))
     sys.path.insert(0, str(Path(args.root).resolve() / "src"))

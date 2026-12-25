@@ -225,6 +225,33 @@ def test_a_scene_with_something_new_is_judged_at_night(known):
     assert kept and max(episode.agency for episode in kept) < 0.3
 
 
+def test_a_new_cue_beside_a_known_cause_gets_no_lesson_of_its_own_while_awake():
+    """The thunder explains the pain, whatever else is new. Where nothing is known the lesson counts whole."""
+    agent, control = build(True), build(False)
+    lessons = []
+    for each in (agent, control):
+        know_the_thunder(each)
+        scenes = (["thunder", "hail"], ["hail"])
+        lessons.append([commit(each, "press", scene, -0.8).labile_contribution["nogo_delta"] for scene in scenes])
+        assert not any(hasattr(episode, "agency") for episode in each.hippocampus.experiences)
+    (beside, alone), (beside_off, alone_off) = lessons
+    assert 0.0 < beside < 0.2 * beside_off and alone == pytest.approx(alone_off, rel=0.05)
+
+
+def test_the_act_of_an_episode_a_host_stored_is_read_from_its_path():
+    agent = build()
+    with learning_allowed():
+        for _ in range(40):
+            for act in ACTS:
+                agent.forward_model.learn_outcome(["cage"], act, -0.8 if act == "press" else 0.0)
+    episode = commit(agent, "press", ["cage"], None)
+    expected = agent.forward_model.agency(["cage"], "press", -0.8)
+    episode.executed_action = episode.replay_action_id = ""
+    assert "action:press" in episode.path.signature()
+    agent._outcome_agency(episode, -0.8)
+    assert episode.agency == expected > agent.forward_model.agency(["cage"], "", -0.8)
+
+
 def test_an_outcome_judged_when_it_was_felt_is_not_judged_again():
     agent = build()
     know_the_thunder(agent)

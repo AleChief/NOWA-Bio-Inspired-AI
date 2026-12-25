@@ -176,7 +176,7 @@ Returns a combined snapshot. Diagnostics include:
 
 ### Forward model (#125)
 
-`Agent.last_self_attribution -> dict`: after a commit, for each event that came or went since the previous episode, how much of it the previous act brought (`0..1`). `Agent.forward_model` holds the model; `None` switches it off. An episode gets the tags `self_attribution` once its next context is known, `agency` (how much of the outcome the act answers for) once its outcome is known, and `contact_at_change` if the host passed `commit_executed_transition(..., contact_id=...)` with that next context. With `PlasticityConfig.learn_by_agency=True` Go/NoGo and the habits learn an outcome at its `agency`. Details: [specs/self-model-roadmap.en.md](specs/self-model-roadmap.en.md).
+`Agent.last_self_attribution -> dict`: after a commit, for each event that came or went since the previous episode, how much of it the previous act brought (`0..1`). `Agent.forward_model` holds the model; `None` switches it off. An episode gets the tags `self_attribution` once its next context is known, `agency` (how much of the outcome the act answers for) once its outcome is known, or in the next night if the scene had something new, and `contact_at_change` if the host passed `commit_executed_transition(..., contact_id=...)` with that next context. With `PlasticityConfig.learn_by_agency=True` Go/NoGo and the habits learn an outcome at its `agency`. Details: [specs/self-model-roadmap.en.md](specs/self-model-roadmap.en.md).
 
 ### Autonomous runtime methods
 ```python
