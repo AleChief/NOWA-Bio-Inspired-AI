@@ -3,10 +3,11 @@
 
     python tools/bench_issue_125.py room --seeds 0-9 [--shuffled]
     python tools/bench_issue_125.py pain --seeds 0-9 [--shuffled]
-    python tools/bench_issue_125.py colony --seed 1 [--animals 12] [--minutes 60] [--shuffled] [--log PATH]
+    python tools/bench_issue_125.py forage --seeds 0-7 [--learn-by-agency] [--shuffled]
+    python tools/bench_issue_125.py colony --seed 1 [--animals 12] [--minutes 60] [--learn-by-agency] [--shuffled] [--log PATH]
 
 The bench knows the true cause of every change. The agent does not: it gets the context, the executed act and the
-outcome, as from any host. Acts of ``room`` and ``pain`` are forced and come in a shuffled, balanced order.
+outcome, as from any host. Acts of ``room``, ``pain`` and ``forage`` are forced and come in a shuffled, balanced order.
 
 - **room**: ``go_a`` and ``go_b`` change the place, ``eat`` takes the hunger away, ``rest`` does nothing. Hunger comes
   back by itself, a visitor comes and goes, a bell rings. The row has the attribution of the changes the act brought
@@ -14,18 +15,24 @@ outcome, as from any host. Acts of ``room`` and ``pain`` are forced and come in 
 - **pain**: foraging is followed by food (0.5), another act by almost nothing (0.05). In ``thunder`` every act hurts
   while it thunders (-0.8), in ``trap`` foraging itself hurts every second time. The row has the attribution of the
   pain after foraging.
+- **forage**: 160 forced acts, then the share of foraging in the choice of the agent on a quiet day; four acts, so
+  chance is 0.25. ``calm``: foraging feeds. ``thunder`` and ``trap`` as in ``pain``. ``gift``: every second time food
+  (0.8) falls from the sky whatever the agent does. ``feeder``: each act has its own place, foraging feeds (0.5).
+  ``wasps``: the same, foraging hurts (-0.5).
 - **colony**: the colony of ``tools/bench_issue_112_colony.py`` (founders with a genome, a seeded run). Own changes:
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
   stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
   the animal, the context, the act, who chose it, the uncertainty of the choice, the next context, the attribution.
   Two calls with one seed give one hash. ``--root`` runs another checkout, also one without a forward model.
 
+``--learn-by-agency`` switches on ``PlasticityConfig.learn_by_agency`` (phase 2).
 ``--shuffled`` is the control: the model gets a random earlier act of the same agent instead of the executed one.
 """
 
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import logging
@@ -35,6 +42,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter, defaultdict
+from functools import partial
 from pathlib import Path
 
 NIGHT = 40
@@ -55,7 +63,7 @@ def shuffle_efference_copy(seed: int) -> None:
 
         return call
 
-    for name in ("learn_change", "learn_outcome", "attribution"):
+    for name in ("learn_change", "learn_outcome", "attribution", "agency"):
         setattr(ForwardModel, name, shuffled(getattr(ForwardModel, name)))
 
 
@@ -147,6 +155,34 @@ def cause(before: list, after: list, event: str):
     return "neighbour" if name in OTHERS and zones[0] == zones[1] else None
 
 
+def forage(seed: int, learn_by_agency: bool = False, steps: int = 160) -> dict:
+    acts = ("forage", "groom", "rest", "explore")
+    row = {}
+    for world in ("calm", "thunder", "trap", "gift", "feeder", "wasps"):
+        rng = random.Random(seed * 31)
+        agent = build_agent(acts, seed)
+        agent.plasticity.learn_by_agency = learn_by_agency
+        apart = world in ("feeder", "wasps")
+        for step, (event, act) in enumerate(balanced(rng, [(e, act) for e in (True, False) for act in acts], steps)):
+            context = [f"bg{i}:{rng.randrange(2)}" for i in range(3)]
+            outcome = 0.05 if act != "forage" else -0.5 if world == "wasps" else 0.5
+            if event and world in ("thunder", "gift"):
+                context, outcome = context + [world], -0.8 if world == "thunder" else 0.8
+            if event and world == "trap" and act == "forage":
+                outcome = -0.8
+            agent.commit_executed_transition(act, outcome, context_events=context + [f"at:{act}"] * apart, dt=1.0)
+            if step % NIGHT == NIGHT - 1:
+                agent.sleep(cycles=2)
+        shares = []
+        for _ in range(4):
+            quiet = copy.deepcopy(agent)
+            quiet.step([f"bg{i}:{rng.randrange(2)}" for i in range(3)] + ["at:forage"] * apart, decision_only=True, dt=1.0)
+            chances = quiet.thalamic_gate.last_probabilities or {}
+            shares.append(chances.get("forage", 0.0) / (sum(chances.values()) or 1.0))
+        row[world] = mean(shares)
+    return row
+
+
 def colony(args) -> dict:
     sys.path.insert(0, str(Path(args.root).resolve() / "tools"))
     import bench_issue_28_colony as bench
@@ -158,7 +194,7 @@ def colony(args) -> dict:
         shuffle_efference_copy(args.seed)
     animal_class = bench.ChinchillaAgent
     commit = animal_class.commit_executed_transition
-    lines, last, models = [], {}, {}
+    lines, last, models, rewards, agency = [], {}, {}, [], []
     shares, acts, sources, uncertainty, taught = defaultdict(list), Counter(), Counter(), [], Counter()
 
     def logged(self, action, reward=None, **kwargs):
@@ -171,6 +207,9 @@ def colony(args) -> dict:
         sources[str(row["source"])] += 1
         if row["uncertainty"] is not None:
             uncertainty.append(float(row["uncertainty"]))
+        if reward is not None:
+            rewards.append(float(reward))
+            agency.append(getattr(self.hippocampus.experiences[-1], "agency", 1.0))
         previous = last.get(self.agent_id)
         last[self.agent_id] = row
         if previous is not None:
@@ -186,6 +225,14 @@ def colony(args) -> dict:
         return result
 
     animal_class.commit_executed_transition = logged
+    if args.learn_by_agency:  # the colony builds its newborns itself, so the class is patched
+        born = animal_class.__init__
+
+        def init(self, *a, **kw):
+            born(self, *a, **kw)
+            self.plasticity.learn_by_agency = True
+
+        animal_class.__init__ = init
 
     def founder(*a, **kw):
         kw.setdefault("genome", GenomeVector.random(random.Random(int(kw.get("rng_seed", 0)) + 500_000)))
@@ -205,6 +252,7 @@ def colony(args) -> dict:
         "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
         "largest_model": max((model.size() for model in models.values() if model is not None), default=0),
         "attribution": {name: [mean(values), len(values)] for name, values in sorted(shares.items())},
+        "mean_outcome": mean(rewards), "mean_agency": mean(agency),
         "acts": {name: round(count / total, 4) for name, count in acts.most_common()},
         "chosen_by": {name: round(count / total, 4) for name, count in sources.most_common()},
         "uncertainty_quartiles": [round(uncertainty[len(uncertainty) * k // 4], 4) for k in (1, 2, 3)]
@@ -214,12 +262,13 @@ def colony(args) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("bench", choices=("room", "pain", "colony"))
+    parser.add_argument("bench", choices=("room", "pain", "forage", "colony"))
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="tree to measure")
-    parser.add_argument("--seeds", default="0-9", help="room and pain: first-last")
+    parser.add_argument("--seeds", default="0-9", help="room, pain and forage: first-last")
     parser.add_argument("--seed", type=int, default=1, help="colony")
     parser.add_argument("--animals", type=int, default=12)
     parser.add_argument("--minutes", type=float, default=60.0)
+    parser.add_argument("--learn-by-agency", action="store_true", help="forage and colony")
     parser.add_argument("--shuffled", action="store_true")
     parser.add_argument("--log", help="colony: write the transitions there")
     args = parser.parse_args(argv)
@@ -234,10 +283,11 @@ def main(argv=None) -> int:
         if args.shuffled:
             shuffle_efference_copy(int(first))
         seeds = range(int(first), int(final or first) + 1)
-        rows = [{"room": room, "pain": pain}[args.bench](seed) for seed in seeds]
+        run = {"room": room, "pain": pain, "forage": partial(forage, learn_by_agency=args.learn_by_agency)}[args.bench]
+        rows = [run(seed) for seed in seeds]
         row = {"seeds": args.seeds, **{key: mean([r[key] for r in rows if r[key] is not None]) for key in rows[0]},
                "by_seed": rows}
-    print(json.dumps({"bench": args.bench, "shuffled": args.shuffled, **row}), flush=True)
+    print(json.dumps({"bench": args.bench, "shuffled": args.shuffled, "learn_by_agency": args.learn_by_agency, **row}), flush=True)
     return 0
 
 

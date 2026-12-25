@@ -3159,6 +3159,7 @@ class Agent:
         "value_next_state_snapshot",
         "value_state_key",
         "td_error_snapshot",
+        "agency",
     )
 
     def _record_known_outcome(
@@ -3262,12 +3263,13 @@ class Agent:
         if not math.isfinite(td_error):
             td_error = 0.0
         applied = {}
+        agency = self._outcome_agency(context_events, action_name, float(outcome), episode)
         if getattr(self, "labile", None) is not None and episode_id:
             applied = self.labile.apply_outcome(
                 episode_id=episode_id,
                 state_key=state_key,
                 action=action_name,
-                reward=float(outcome),
+                reward=float(outcome) * agency,
                 td_error=float(td_error),
                 now=now,
                 g_da=1.0,
@@ -4204,6 +4206,24 @@ class Agent:
         if bool(terminal):
             self._trajectory_closed = True
 
+    def _perceived_contact(self) -> Optional[str]:
+        """Id of another agent this one perceives in contact right now. A host with bodies overrides it."""
+        return None
+
+    def _outcome_agency(self, context_events, action_id: str, outcome: float, episode) -> float:
+        """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson."""
+        model = getattr(self, "forward_model", None)
+        if model is None:
+            return 1.0
+        try:
+            agency = model.agency(context_events, action_id, outcome)
+        except Exception:
+            report_error("Agent agency", "how much of this outcome the act answers for")
+            return 1.0
+        if episode is not None:
+            episode.agency = agency
+        return agency if self.plasticity.learn_by_agency else 1.0
+
     def _sense_what_came_next(self, episode) -> None:
         """The context of this episode is what followed the previous one (issue #125).
 
@@ -4229,6 +4249,8 @@ class Agent:
             self.last_self_attribution = model.attribution(
                 previous.context_events, previous.executed_action, sensed_change(previous.context_events, felt)
             )
+            previous.self_attribution = self.last_self_attribution
+            previous.contact_at_change = self._perceived_contact()
         except Exception:
             report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
 

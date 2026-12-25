@@ -1,7 +1,7 @@
 name: speed-116
 on:
   push:
-    branches: [ci/forward-model]
+    branches: [ci/own-outcome]
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, ref: "9f37dd86580cf36d37b2b3455581fb52b782089b", persist-credentials: false}
+        with: {fetch-depth: 0, ref: "ef5b9cdf36d018e97ff643d881ffbcacd3610200", persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"9f37dd86580cf36d37b2b3455581fb52b782089b"}')[matrix.tree] }}
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"ef5b9cdf36d018e97ff643d881ffbcacd3610200"}')[matrix.tree] }}
           path: tree
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -60,22 +60,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: s1, args: "--seed 1"}
-          - {name: s1-again, args: "--seed 1"}
-          - {name: s2, args: "--seed 2"}
-          - {name: s3, args: "--seed 3"}
-          - {name: s1-shuffled, args: "--seed 1 --shuffled"}
-          - {name: s2-shuffled, args: "--seed 2 --shuffled"}
-          - {name: s3-shuffled, args: "--seed 3 --shuffled"}
-          - {name: s1-main, args: "--seed 1 --root ../main"}
-          - {name: s2-main, args: "--seed 2 --root ../main"}
-          - {name: s3-main, args: "--seed 3 --root ../main"}
+          - {name: s1-on, args: "--seed 1 --learn-by-agency"}
+          - {name: s2-on, args: "--seed 2 --learn-by-agency"}
+          - {name: s3-on, args: "--seed 3 --learn-by-agency"}
+          - {name: s4-on, args: "--seed 4 --learn-by-agency"}
+          - {name: s5-on, args: "--seed 5 --learn-by-agency"}
+          - {name: s6-on, args: "--seed 6 --learn-by-agency"}
+          - {name: s1-off, args: "--seed 1"}
+          - {name: s2-off, args: "--seed 2"}
+          - {name: s3-off, args: "--seed 3"}
+          - {name: s4-off, args: "--seed 4"}
+          - {name: s5-off, args: "--seed 5"}
+          - {name: s6-off, args: "--seed 6"}
     name: causes ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "9f37dd86580cf36d37b2b3455581fb52b782089b", path: tree, persist-credentials: false}
+        with: {ref: "ef5b9cdf36d018e97ff643d881ffbcacd3610200", path: tree, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "47f746d4eeffceb4920437b447bb55c6273ee09e", path: main, persist-credentials: false}
       - uses: actions/setup-python@v5

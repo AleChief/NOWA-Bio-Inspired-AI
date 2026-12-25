@@ -101,14 +101,26 @@ class ForwardModel:
             result[event] = (own, world)
         return result
 
-    def attribution(self, context: Iterable[str], act: Any, felt: Dict[str, float]) -> Dict[str, float]:
-        """How much of each felt change the act brought, in [0, 1)."""
+    def _shares(self, context: Iterable[str], act: Any, felt: Dict[str, float]) -> Dict[str, Tuple[float, float]]:
         shares = {}
         for event, (own, world) in self.parts(context, act, felt).items():
             sign = 1.0 if felt[event] >= 0.0 else -1.0
             mine, other = max(0.0, own * sign), max(0.0, world * sign)
-            shares[event] = mine / (self.noise_floor + mine + other)
+            total = self.noise_floor + mine + other
+            shares[event] = (mine / total, other / total)
         return shares
+
+    def attribution(self, context: Iterable[str], act: Any, felt: Dict[str, float]) -> Dict[str, float]:
+        """How much of each felt change the act brought, in [0, 1)."""
+        return {event: mine for event, (mine, _other) in self._shares(context, act, felt).items()}
+
+    def agency(self, context: Iterable[str], act: Any, outcome: float) -> float:
+        """How much of this outcome the act answers for, in (0, 1]: what the world does not explain.
+
+        An outcome that nothing predicted yet stays with the act that was running, as without the model.
+        """
+        _mine, other = self._shares(context, act, {OUTCOME: float(outcome)})[OUTCOME]
+        return 1.0 - other
 
     def learn_change(self, context: Iterable[str], act: Any, after: Iterable[str]) -> None:
         """One lesson: the context, the executed act and the context that came next."""
