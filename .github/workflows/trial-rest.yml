@@ -1,0 +1,28 @@
+name: trial-rest
+on:
+  push:
+    branches: [ci/rest-drink3]
+permissions:
+  contents: read
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    name: bowls s${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "pypy3.12-v8.1.1"}
+      - env: {PYTHONHASHSEED: "0", SEED: "${{ matrix.seed }}"}
+        run: |
+          python .github/trial/loop5.py . $SEED 120 now.json > now.txt &
+          PLENTY=1 python .github/trial/loop5.py . $SEED 120 nowp.json > nowp.txt &
+          PLENTY=1 RECOVERY=exp python .github/trial/loop5.py . $SEED 120 bp.json > bp.txt &
+          wait; cat now.txt nowp.txt bp.txt; ls now.json nowp.json bp.json
+      - uses: actions/upload-artifact@v4
+        with: {name: "bowls-${{ matrix.seed }}", path: "*.json"}
