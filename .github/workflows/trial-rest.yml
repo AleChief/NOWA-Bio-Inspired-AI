@@ -1,0 +1,28 @@
+name: trial-rest
+on:
+  push:
+    branches: [ci/rest-drink2]
+permissions:
+  contents: read
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    name: two hours s${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12.16"}
+      - env: {PYTHONHASHSEED: "0", SEED: "${{ matrix.seed }}"}
+        run: |
+          python .github/trial/loop3.py . $SEED 120 now.json > now.txt &
+          RECOVERY=exp python .github/trial/loop3.py . $SEED 120 b.json > b.txt &
+          RECOVERY=exp KEEP_MEAL=1 python .github/trial/loop3.py . $SEED 120 ab.json 0.93 > ab.txt &
+          wait; cat now.txt b.txt ab.txt; ls now.json b.json ab.json
+      - uses: actions/upload-artifact@v4
+        with: {name: "two-${{ matrix.seed }}", path: "*.json"}
