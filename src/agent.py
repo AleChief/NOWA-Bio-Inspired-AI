@@ -3268,7 +3268,7 @@ class Agent:
         if not math.isfinite(td_error):
             td_error = 0.0
         applied = {}
-        agency = self._outcome_agency(context_events, action_name, float(outcome), episode)
+        agency = self._outcome_agency(episode, float(outcome))
         if getattr(self, "labile", None) is not None and episode_id:
             applied = self.labile.apply_outcome(
                 episode_id=episode_id,
@@ -4211,18 +4211,22 @@ class Agent:
         if bool(terminal):
             self._trajectory_closed = True
 
-    def _outcome_agency(self, context_events, action_id: str, outcome: float, episode) -> float:
-        """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson."""
+    def _outcome_agency(self, episode, outcome: float) -> float:
+        """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson.
+
+        The act is the executed one, in the context of the episode: a rating can come later, from another place and
+        under another name.
+        """
         model = getattr(self, "forward_model", None)
-        if model is None:
+        if model is None or episode is None:
             return 1.0
         try:
-            agency = model.agency(context_events, action_id, outcome)
+            act = getattr(episode, "executed_action", None) or getattr(episode, "replay_action_id", None)
+            agency = model.agency(getattr(episode, "context_events", None), act, outcome)
         except Exception:
             report_error("Agent agency", "how much of this outcome the act answers for")
             return 1.0
-        if episode is not None:
-            episode.agency = agency
+        episode.agency = agency
         return agency if self.plasticity.learn_by_agency else 1.0
 
     def _sense_what_came_next(self, episode) -> None:
@@ -4236,11 +4240,15 @@ class Agent:
         self.last_self_attribution = {}
         model = getattr(self, "forward_model", None)
         memory = getattr(self.hippocampus, "experiences", None)
-        if model is None or awaited is None or not isinstance(memory, list) or len(memory) < 2:
+        if awaited is None or not isinstance(memory, list) or len(memory) < 2:
             return
         # Episodes stay in the order they were lived. If the previous one is not next to this one, it is forgotten.
         previous = memory[-2]
         if getattr(previous, "episode_id", None) != awaited:
+            return
+        if getattr(self, "_sensed_contact", ""):
+            previous.contact_at_change = self._sensed_contact
+        if model is None:
             return
         try:
             felt = episode.context_events
@@ -4251,8 +4259,6 @@ class Agent:
                 previous.context_events, previous.executed_action, sensed_change(previous.context_events, felt)
             )
             previous.self_attribution = self.last_self_attribution
-            if getattr(self, "_sensed_contact", ""):
-                previous.contact_at_change = self._sensed_contact
         except Exception:
             report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
 

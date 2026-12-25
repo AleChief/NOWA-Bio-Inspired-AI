@@ -3260,7 +3260,7 @@ class SleepManager:
         host = getattr(self, "_host_agent", None)
         agency = 1.0
         if hasattr(host, "_outcome_agency"):
-            agency = host._outcome_agency(self._episode_context_events(exp), action_id, reward, exp)
+            agency = host._outcome_agency(exp, reward)
         plasticity = getattr(self, "plasticity", None)
         if plasticity is None and host is not None:
             plasticity = getattr(host, "plasticity", None)

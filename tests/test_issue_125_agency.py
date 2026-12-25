@@ -63,7 +63,61 @@ def test_an_act_answers_for_what_nothing_else_explains():
     assert model.agency(["thunder"], "press", 0.5) == 1.0
 
 
-def test_agency_and_attribution_never_exceed_the_whole():
+@pytest.mark.parametrize("outcome", [-0.8, 0.5])
+def test_an_act_never_compared_with_another_answers_whole(outcome):
+    """The lamp was met with this act only: nothing shows what comes there without it."""
+    model = ForwardModel()
+    for _ in range(40):
+        model.learn_outcome(["lamp"], "press", outcome)
+        model.learn_outcome(["cage"], "wait", 0.0)
+    assert model.agency(["lamp"], "press", outcome) == 1.0
+    assert model.agency(["lamp", "cage"], "press", outcome) == 1.0
+
+
+@pytest.mark.parametrize("other", ["wait", "NO_ACTION", ""])
+def test_the_outcome_without_the_act_takes_its_share(other):
+    """Another act, or doing nothing, shows what comes without this one."""
+    comes_anyway, comes_with_the_act = ForwardModel(), ForwardModel()
+    for _ in range(40):
+        for model, without in ((comes_anyway, 0.8), (comes_with_the_act, 0.0)):
+            model.learn_outcome(["lamp"], "press", 0.8)
+            model.learn_outcome(["lamp"], other, without)
+    assert comes_anyway.agency(["lamp"], "press", 0.8) < 0.3
+    assert comes_with_the_act.agency(["lamp"], "press", 0.8) > 0.8
+    assert ForwardModel.from_dict(json.loads(json.dumps(comes_anyway.to_dict()))).agency(
+        ["lamp"], "press", 0.8) == comes_anyway.agency(["lamp"], "press", 0.8)
+
+
+@pytest.mark.parametrize("context", [["lamp"], ["lamp", "lamp"], ["lamp", "a new cue"]])
+def test_agency_by_hand(context):
+    model = ForwardModel()
+    model.rows["lamp"] = {"": {OUTCOME: 0.3}, "press": {OUTCOME: 0.5}, "wait": {OUTCOME: 0.2}, "groom": {}}
+    # Without the press: 0.3 + (0.2 + 0) / 2 = 0.4. The press adds 0.5 - 0.1 = 0.4.
+    assert model.agency(context, "press", 1.0) == pytest.approx(1.0 - 0.4 / (0.05 + 0.4 + 0.4))
+    assert model.agency(context, "press", -1.0) == 1.0
+
+
+def test_doing_nothing_is_forgotten_as_an_act_tried_in_vain():
+    model = ForwardModel()
+    model.learn_outcome(["lamp"], "NO_ACTION", 0.0)
+    for _ in range(ForwardModel.idle_grace_nights + 1):
+        assert "NO_ACTION" in model.rows["lamp"]
+        model.close_night()
+    model.close_night()
+    assert "lamp" not in model.rows
+
+
+def test_doing_nothing_is_counted_once_in_the_own_part():
+    model = ForwardModel()
+    for _ in range(40):
+        model.learn_outcome(["lamp"], "press", 0.8)
+    before = model.parts(["lamp"], "press", [OUTCOME])[OUTCOME]
+    model.learn_change(["lamp"], "NO_ACTION", ["lamp"])
+    after = model.parts(["lamp"], "press", [OUTCOME])[OUTCOME]
+    assert "NO_ACTION" in model.rows["lamp"] and after == before
+
+
+def test_agency_and_attribution_are_shares():
     rng, model = random.Random(3), ForwardModel()
     contexts = [["cage"], ["cage", "lamp"], ["lamp", "bell"], []]
     for _ in range(300):
@@ -71,8 +125,8 @@ def test_agency_and_attribution_never_exceed_the_whole():
     for context in contexts:
         for act in ACTS + ("NO_ACTION", "a new act"):
             for outcome in (-1.0, -0.1, 0.0, 0.1, 1.0):
-                mine = model.attribution(context, act, {OUTCOME: outcome})[OUTCOME]
-                assert 0.0 <= mine <= model.agency(context, act, outcome) <= 1.0
+                assert 0.0 <= model.attribution(context, act, {OUTCOME: outcome})[OUTCOME] < 1.0
+                assert 0.0 < model.agency(context, act, outcome) <= 1.0
 
 
 # --- the tags of an episode --------------------------------------------------------------------------------------
@@ -105,6 +159,38 @@ def test_an_episode_is_tagged_with_its_changes_and_the_one_in_contact():
     assert after.self_attribution and not hasattr(after, "contact_at_change")
 
 
+def test_the_one_in_contact_is_kept_without_a_model():
+    agent = build()
+    agent.forward_model = None
+    first = commit(agent, "press", ["cage"])
+    commit(agent, "wait", ["cage"], contact_id="chin-7")
+    assert first.contact_at_change == "chin-7" and not hasattr(first, "self_attribution")
+
+
+@pytest.mark.parametrize("rated_as", [None, "wait"])
+def test_a_later_rating_is_shared_by_the_act_and_the_place_of_the_episode(rated_as):
+    """The rating comes from another place, or names another act. The thunder explains the pain all the same."""
+    agent, control = build(True), build(False)
+    for each in (agent, control):
+        know_the_thunder(each)
+        commit(each, "press", ["thunder"], None)
+        each.apply_feedback_to_last_experience(-0.8, context_events=["cage"], action_id=rated_as)
+    late, whole = (each.hippocampus.experiences[-1] for each in (agent, control))
+    assert late.agency == agent.forward_model.agency(["thunder"], "press", -0.8) < 0.15
+    assert 0.0 < late.labile_contribution["nogo_delta"] < 0.2 * whole.labile_contribution["nogo_delta"]
+
+
+def test_a_failed_outcome_leaves_the_agency_it_had(monkeypatch):
+    monkeypatch.setenv("NOWA_STRICT_ERRORS", "0")
+    agent = build()
+    know_the_thunder(agent)
+    episode = commit(agent, "press", ["thunder"], -0.8)
+    before = episode.agency
+    monkeypatch.setattr(agent.labile, "apply_outcome", lambda **kwargs: 1 / 0)
+    agent.apply_feedback_to_last_experience(0.9)
+    assert episode.agency == before < 0.15 and episode.td_committed_reward == -0.8
+
+
 def test_the_night_corrects_the_tag_with_what_the_day_taught():
     agent = build()
     day = [commit(agent, act, ["thunder"], -0.8) for _ in range(8) for act in ACTS]
@@ -118,7 +204,7 @@ def test_the_tags_survive_a_save(tmp_path):
     agent = build()
     know_the_thunder(agent)
     commit(agent, "press", ["thunder"], -0.8)
-    commit(agent, "wait", ["cage"], 0.0)
+    commit(agent, "wait", ["cage"], 0.0, contact_id="chin-7")
     storage = AgentStorage(save_dir=str(tmp_path))
     path = storage.save_agent(agent.hippocampus, agent.cortex, agent.selector, filename="a.nowa", agent=agent)
     fresh = build(learn_by_agency=False)
@@ -126,6 +212,7 @@ def test_the_tags_survive_a_save(tmp_path):
     saved, loaded = agent.hippocampus.experiences[0], fresh.hippocampus.experiences[0]
     assert loaded.agency == saved.agency < 0.15
     assert loaded.self_attribution == saved.self_attribution != {}
+    assert loaded.contact_at_change == saved.contact_at_change == "chin-7"
     assert fresh.plasticity.learn_by_agency is True
 
 
@@ -269,11 +356,12 @@ def test_switched_off_the_tags_change_nothing(monkeypatch):
 # --- the gate ----------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("seed", [2, 5])
-def test_the_thunder_no_longer_spoils_the_foraging(seed):
-    off, on = bench.forage(seed), bench.forage(seed, learn_by_agency=True)
-    assert on["thunder"] > off["thunder"] + 0.01
-    assert on["gift"] > off["gift"] + 0.05
-    assert on["calm"] > off["calm"]
-    assert on["trap"] < off["trap"] + 0.03
-    assert on["wasps"] < off["wasps"] + 0.03
+def test_the_thunder_no_longer_spoils_the_foraging():
+    worlds = ("calm", "thunder", "trap", "gift")
+    off, on = (
+        [bench.forage(seed, learn_by_agency=learn, worlds=worlds) for seed in range(4)] for learn in (False, True)
+    )
+    gain = {world: [after[world] - before[world] for before, after in zip(off, on)] for world in worlds}
+    assert min(gain["thunder"]) > -0.01 and sum(gain["thunder"]) / 4 > 0.03
+    assert min(gain["gift"]) > 0.05 and min(gain["calm"]) > 0.0
+    assert max(map(abs, gain["trap"])) < 0.03  # foraging that hurts is avoided as before

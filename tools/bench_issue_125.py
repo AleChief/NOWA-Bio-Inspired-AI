@@ -156,10 +156,13 @@ def cause(before: list, after: list, event: str):
     return "neighbour" if name in OTHERS and zones[0] == zones[1] else None
 
 
-def forage(seed: int, learn_by_agency: bool = False, steps: int = 160) -> dict:
+FORAGE_WORLDS = ("calm", "thunder", "trap", "gift", "feeder", "wasps", "rare", "spoiled")
+
+
+def forage(seed: int, learn_by_agency: bool = False, steps: int = 160, worlds=FORAGE_WORLDS) -> dict:
     acts = ("forage", "groom", "rest", "explore")
     row = {}
-    for world in ("calm", "thunder", "trap", "gift", "feeder", "wasps", "rare", "spoiled"):
+    for world in worlds:
         rng = random.Random(seed * 31)
         agent = build_agent(acts, seed)
         agent.plasticity.learn_by_agency = learn_by_agency
