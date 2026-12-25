@@ -31,7 +31,8 @@ outcome, as from any host. Acts of ``room``, ``pain`` and ``forage`` are forced 
   another zone; hunger, thirst or tiredness that fell. Not own: needs that grew, an alarm call, a neighbour or a
   stranger that came or went while the animal stayed in its zone. An animal counts from its first night on. ``log_sha256`` covers one line per transition:
   the animal, the context, the act, who chose it, the uncertainty of the choice, the next context, the attribution.
-  ``mean_agency`` is read while awake and counts an outcome left to the night as 1.
+  ``agency`` is read at the end of the run: the share of the outcomes judged awake, judged at night and not judged,
+  and for both kinds the mean agency and the share of outcomes with an agency below 0.9.
   Two calls with one seed give one hash. ``--root`` runs another checkout, also one without a forward model.
 
 ``--learn-by-agency`` switches on ``PlasticityConfig.learn_by_agency`` (phase 2).
@@ -244,7 +245,7 @@ def colony(args) -> dict:
         shuffle_efference_copy(args.seed)
     animal_class = bench.ChinchillaAgent
     commit = animal_class.commit_executed_transition
-    lines, last, models, rewards, agency = [], {}, {}, [], []
+    lines, last, models, rewards, rated = [], {}, {}, [], []
     shares, acts, sources, uncertainty, taught = defaultdict(list), Counter(), Counter(), [], Counter()
 
     def logged(self, action, reward=None, **kwargs):
@@ -259,7 +260,8 @@ def colony(args) -> dict:
             uncertainty.append(float(row["uncertainty"]))
         if reward is not None:
             rewards.append(float(reward))
-            agency.append(getattr(self.hippocampus.experiences[-1], "agency", 1.0))
+            episode = self.hippocampus.experiences[-1]
+            rated.append((episode, hasattr(episode, "agency")))
         previous = last.get(self.agent_id)
         last[self.agent_id] = row
         if previous is not None:
@@ -294,6 +296,8 @@ def colony(args) -> dict:
     if args.log:
         Path(args.log).write_text("\n".join(lines) + "\n", encoding="utf-8")
     uncertainty.sort()
+    judged = {name: [e.agency for e, awake in rated if hasattr(e, "agency") and awake == when]
+              for name, when in (("awake", True), ("night", False))}
     total = max(1, sum(acts.values()))
     return {
         "seed": args.seed, "animals": args.animals, "minutes": args.minutes,
@@ -302,7 +306,10 @@ def colony(args) -> dict:
         "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
         "largest_model": max((model.size() for model in models.values() if model is not None), default=0),
         "attribution": {name: [mean(values), len(values)] for name, values in sorted(shares.items())},
-        "mean_outcome": mean(rewards), "mean_agency": mean(agency),
+        "mean_outcome": mean(rewards),
+        "agency": {**{name: [round(len(values) / max(1, len(rated)), 4), mean(values), mean([v < 0.9 for v in values])]
+                      for name, values in judged.items()},
+                   "open": round(1.0 - sum(map(len, judged.values())) / max(1, len(rated)), 4)},
         "acts": {name: round(count / total, 4) for name, count in acts.most_common()},
         "chosen_by": {name: round(count / total, 4) for name, count in sources.most_common()},
         "uncertainty_quartiles": [round(uncertainty[len(uncertainty) * k // 4], 4) for k in (1, 2, 3)]

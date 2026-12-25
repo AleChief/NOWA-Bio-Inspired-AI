@@ -202,6 +202,18 @@ def test_a_later_rating_is_shared_by_the_act_and_the_place_of_the_episode(rated_
     assert 0.0 < late.labile_contribution["nogo_delta"] < 0.2 * whole.labile_contribution["nogo_delta"]
 
 
+def test_the_executed_act_answers_for_the_outcome_not_the_named_one():
+    agent = build()
+    with learning_allowed():
+        for _ in range(40):
+            for act in ACTS:
+                agent.forward_model.learn_outcome(["cage"], act, -0.8 if act == "press" else -0.4)
+    episode = commit(agent, "press", ["cage"], None)
+    agent.apply_feedback_to_last_experience(-1.6, action_id="wait")
+    press, wait = (agent.forward_model.agency(["cage"], act, -0.8) for act in ("press", "wait"))
+    assert episode.agency == press != wait
+
+
 def test_a_failed_outcome_leaves_the_agency_it_had(monkeypatch):
     monkeypatch.setenv("NOWA_STRICT_ERRORS", "0")
     agent = build()
