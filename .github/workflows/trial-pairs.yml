@@ -1,0 +1,29 @@
+name: trial-pairs
+on:
+  push:
+    branches: [ci/speed-pairs4]
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: core-1, paths: "tests/test_[a-e]*.py"}
+          - {part: core-2, paths: "tests/test_[f-i]*.py"}
+          - {part: core-3, paths: "tests/test_[j-z]*.py"}
+          - {part: colony, paths: "Demo/Colony?chinchillas"}
+          - {part: demos, paths: "tools Demo --ignore-glob=*Colony*"}
+    name: tests ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PATHS: "${{ matrix.paths }}"}
+        run: |
+          IFS=$' '
+          python -m pytest -q $PATHS
