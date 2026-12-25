@@ -56,7 +56,7 @@ Guard для обучения открывает только сон. `_apply_re
 
 ## `stable_fingerprint` и `labile_snapshot`
 
-SHA-256 канонического JSON категории A: value layer, визиты, силы привычек (&gt; 0), каналы BG, кора, temporal chains, стратегии (включая `PlasticityConfig`), `slow_affect`.
+SHA-256 канонического JSON категории A: value layer, визиты, силы привычек (&gt; 0), каналы BG, кора, temporal chains, стратегии (включая `PlasticityConfig`), `slow_affect`, `forward_model` (что следует за действием и какую долю приносит оно само, issue #125).
 
 **Вне** отпечатка: лабильный слой, эпизоды, быстрый аффект, живые уровни нейромодуляторов, часы хоста.
 
@@ -69,7 +69,7 @@ SHA-256 канонического JSON категории A: value layer, ви�
 3. `agent.sleep(...)` по расписанию хоста.
 4. `register_action_channel` для новых действий.
 5. После загрузки — посев стабильного слоя в `with initializing():`.
-6. В тестах: `NOWA_STRICT_LEARNING=1` и `NOWA_STRICT_ERRORS=1` (ошибка, из-за которой пропал шаг обучения, роняет тест).
+6. В тестах: `NOWA_STRICT_LEARNING=1` и `NOWA_STRICT_ERRORS=1` (ошибка, из-за которой пропал шаг обучения или вход решения, роняет тест).
 
 `PlasticityConfig`, лабильный слой и часы сохраняются в save/load.
 
