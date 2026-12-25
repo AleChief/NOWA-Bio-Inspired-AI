@@ -5,27 +5,90 @@ on:
 permissions:
   contents: read
 jobs:
-  colony:
+  tests:
     strategy:
       fail-fast: false
       matrix:
-        seeds: ["1 2 3", "4 5 6", "7 8 9", "10 11 12", "13 14 15", "16 17 18"]
-        rule: ["off", least, average]
-    name: colony ${{ matrix.rule }} ${{ matrix.seeds }}
+        include:
+          - {part: core-1, paths: "tests/test_[a-e]*.py"}
+          - {part: core-2, paths: "tests/test_[f-i]*.py"}
+          - {part: core-3, paths: "tests/test_[j-z]*.py"}
+          - {part: colony, paths: "Demo/Colony?chinchillas"}
+          - {part: demos, paths: "tools Demo --ignore-glob=*Colony*"}
+    name: tests ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, ref: "d9f08512dbced0a7d055e4bf067154ef92ab7082", persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PATHS: "${{ matrix.paths }}"}
+        run: |
+          IFS=$' '
+          python -m pytest -q $PATHS
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12.16"]
+        tree: [all]
+        seed: [1, 2]
+    name: ${{ matrix.python }} ${{ matrix.tree }} s${{ matrix.seed }} m60
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "ed6434433265a63032d3626bc07dd7858769965a", path: tree, persist-credentials: false}
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"d9f08512dbced0a7d055e4bf067154ef92ab7082"}')[matrix.tree] }}
+          path: tree
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ matrix.python }}"}
+      - env: {PYTHONHASHSEED: "0"}
+        run: exec python .github/speed-116/timed.py tree ${{ matrix.seed }} 60 ${{ matrix.tree }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: row-${{ matrix.python }}-${{ matrix.tree }}-${{ matrix.seed }}-60
+          path: row.json
+  small:
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ["0-5", "6-11", "12-17", "18-23"]
+        mode: ["", "--learn-by-agency"]
+    name: small ${{ matrix.seeds }} ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "d9f08512dbced0a7d055e4bf067154ef92ab7082", path: tree, persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - if: matrix.rule == 'average'
-        working-directory: tree
-        run: |
-          sed -i 's|world + min(others)|world + sum(others) / len(others)|' src/forward_model.py
-          grep -c 'sum(others) / len(others)' src/forward_model.py
       - working-directory: tree
-        env: {PYTHONHASHSEED: "0", MODE: "${{ matrix.rule != 'off' && '--learn-by-agency' || '' }}", SEEDS: "${{ matrix.seeds }}"}
+        env: {PYTHONHASHSEED: "0", ARGS: "--seeds ${{ matrix.seeds }} ${{ matrix.mode }}"}
         run: |
           IFS=$' '
-          for s in $SEEDS; do python tools/bench_issue_125.py colony --minutes 60 --seed $s $MODE & done; wait
+          python tools/bench_issue_125.py forage $ARGS & python tools/bench_issue_125.py life $ARGS & wait
+  mutants:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    name: mutants ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "d9f08512dbced0a7d055e4bf067154ef92ab7082", path: tree, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -r tree/requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy, PYTHONHASHSEED: "0"}
+        run: python .github/speed-116/mutants.py tree ${{ matrix.part }} 4

@@ -137,4 +137,4 @@ The act is the executed one, in the context of its episode, also when the rating
 - The value `Q` is not scaled. It already learns from a prediction error.
 - Recall and the cortex are not scaled either. Scaling the recall gave nothing in five small worlds and made one worse.
 - Judging every outcome again at night was tried. The shared error of the night puts half of a new pain on the place. An act that had turned bad was then kept for days.
-- The average of the other acts instead of the least was tried. It gains more where food also comes by itself. But acts already given up for their pain then speak for the next one that turns bad.
+- The average of the other acts instead of the least was tried. It gains more where food also comes by itself. But acts already given up for their pain then speak for the next one that turns bad, and the runs of the colony scatter more.
