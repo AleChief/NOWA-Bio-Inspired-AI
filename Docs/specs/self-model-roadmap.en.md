@@ -45,7 +45,7 @@ Nothing in the code says which event belongs to whom. There is no table, no `sel
 
 - **Awake** the previous episode of the trajectory gets the context that really followed it (`sensed_next_events`). The model is only read: `Agent.last_self_attribution` holds the attribution of each change. After a terminal step nothing follows. If the previous episode is already forgotten, the link is dropped.
 - **In sleep**, before the cycles, every episode still in the hippocampus teaches two things once: what followed the act the body did, and the outcome. `forward_learned` on the episode says what it has taught, so a night that broke off does not teach it again. The last act of the day has no next context yet and teaches it in the next night. A rating that changed later is a new lesson about the outcome.
-- **At the end of a night** the model forgets by the rule of the cortex (#112): a row not met for more than 3 nights loses 15 % a night, and a weight below `0.0005` is dropped. An act that changed nothing here is remembered as tried for the same 3 nights. Above 8192 weights the smallest go first. This also happens inside a night after every 8192 new weights, so contexts that never repeat cannot fill the memory.
+- **At the end of a night** the model forgets by the rule of the cortex (#112): a row not met for more than 3 nights loses 15 % a night, and a weight below `0.0005` is dropped. An act that changed nothing here is remembered as tried for the same 3 nights. Above 4096 weights the smallest go first. This also happens inside a night after every 4096 new weights, so contexts that never repeat cannot fill the memory.
 
 A host that calls only `sleep_cycle()` never closes a night, and its model does not learn, as with the rest of the once-per-night pass.
 
@@ -75,7 +75,7 @@ The colony does not save the memory of its animals, so it does not save the mode
 
 One point is a rule of this project and not a finding about the cerebellum: the model learns only in sleep, because stable memory does (#13). The cerebellum also learns awake, and how much sleep adds to that is [still debated](https://pure.knaw.nl/ws/files/6165416/Canto2017TINS.pdf). On the recorded colony streams, learning at once and learning at night gave nearly the same prediction error.
 
-The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `8192` are engineering choices. The forgetting after 3 nights by 15 % is taken from #112.
+The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. The forgetting after 3 nights by 15 % is taken from #112.
 
 ## 8. Gates
 
@@ -96,5 +96,5 @@ The issue leaves ten decisions open. This phase follows the answers proposed in 
 - **One step back only.** A result that comes two acts later is credited to the wrong act or to the world. A fading trace of the last acts was tried and made other cases worse.
 - **Habits without contrast.** An agent that always does the same in a situation cannot tell its act from the situation. The attribution then stays low, about 0.24, whether the act brings the change or not.
 - **Faint outcomes in rich contexts.** A lesson that comes once a night is kept if `0.3 · error / (2 · cues)` is at least `0.0005`. With the 13 cues of the richest colony context that is an error of about `0.045`.
-- **A full model.** Above 8192 weights the smallest go first. If every weight in use is larger than a new one, the new one does not stay.
+- **A full model.** An animal reaches 4096 weights within an hour of colony life, and then the smallest go first. On recorded colony streams a limit twice as high gives the same attribution. If every weight in use is larger than a new one, the new one does not stay.
 - **A night between two acts** is part of what followed the first one, if the host puts no act on the sleep.
