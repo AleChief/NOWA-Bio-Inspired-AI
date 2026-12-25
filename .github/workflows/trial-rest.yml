@@ -1,0 +1,26 @@
+name: trial-rest
+on:
+  push:
+    branches: [ci/rest-drink]
+permissions:
+  contents: read
+jobs:
+  loop:
+    strategy:
+      fail-fast: false
+      matrix:
+        seeds: ["1 2 3", "4 5 6", "7 8 9", "10 11 12", "13 14 15", "16 17 18"]
+    name: loop ${{ matrix.seeds }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12.16"}
+      - env: {PYTHONHASHSEED: "0", RECOVERY: "exp", SEEDS: "${{ matrix.seeds }}"}
+        run: |
+          for s in $SEEDS; do python .github/trial/loop3.py . $s 60 exp$s.json > $s.txt & done; wait; cat *.txt
+          ls exp*.json | wc -l
+      - uses: actions/upload-artifact@v4
+        with: {name: "exp-${{ strategy.job-index }}", path: "exp*.json"}
