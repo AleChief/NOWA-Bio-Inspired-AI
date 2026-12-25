@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with: {fetch-depth: 0, ref: "bff389d550434d178bb194f2c718b7a7e732dbf8", persist-credentials: false}
+        with: {fetch-depth: 0, ref: "adc8f615d40eedc22e87284ce089b143033c0a2b", persist-credentials: false}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: python -m pip install -r requirements-dev.txt
@@ -44,7 +44,7 @@ jobs:
         with: {ref: "d1570226ac687c0835bdd7afaa5a52b4aa2cfc31", path: bench, persist-credentials: false}
       - uses: actions/checkout@v4
         with:
-          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"bff389d550434d178bb194f2c718b7a7e732dbf8"}')[matrix.tree] }}
+          ref: ${{ fromJSON('{"main":"47f746d4eeffceb4920437b447bb55c6273ee09e","all":"adc8f615d40eedc22e87284ce089b143033c0a2b"}')[matrix.tree] }}
           path: tree
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-        with: {ref: "bff389d550434d178bb194f2c718b7a7e732dbf8", path: tree, persist-credentials: false}
+        with: {ref: "adc8f615d40eedc22e87284ce089b143033c0a2b", path: tree, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "47f746d4eeffceb4920437b447bb55c6273ee09e", path: main, persist-credentials: false}
       - uses: actions/setup-python@v5
