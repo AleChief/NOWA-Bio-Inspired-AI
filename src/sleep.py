@@ -3397,7 +3397,9 @@ class SleepManager:
             return
         for exp in self.hippocampus.experiences:
             try:
-                context, act = self._episode_context_events(exp), self._extract_action_id(exp)
+                # What the body did. A later rating can name another action.
+                act = getattr(exp, "executed_action", None) or self._extract_action_id(exp)
+                context = getattr(exp, "context_events", None)
                 followed, learned_revision = getattr(exp, "forward_learned", (False, 0))
                 felt, revision = getattr(exp, "sensed_next_events", None), self._outcome_revision(exp)
                 if felt is not None and not followed:

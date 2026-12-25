@@ -17,6 +17,7 @@ The model is stable memory. It learns only in sleep, from the episodes of the da
 value and no replay reads it.
 """
 
+import math
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 from learning_guard import guard_owned_writer
@@ -46,10 +47,13 @@ class ForwardModel:
     learning_rate = 0.3
     # Attribution = own / (noise_floor + own + world). A change nothing predicted is not claimed as one's own.
     noise_floor = 0.05
-    # A smaller step makes no new connection, and a smaller weight is dropped at the end of the night.
-    weight_floor = 0.002
+    # A smaller surprise makes no new connection. It still corrects those that exist.
+    surprise_floor = 0.02
+    # A smaller weight is dropped at the end of the night.
+    weight_floor = 0.0005
     # Forgetting, once a night, by the rule of the cortex (issue #112): a row not met for more than idle_grace_nights
-    # fades. Above capacity the smallest weights go first.
+    # fades, and an act that never changed anything is remembered as tried for as long. Above capacity the smallest
+    # weights go first, and of the rows without weights those not met for longest.
     idle_grace_nights = 3
     idle_decay_per_night = 0.15
     capacity = 8192
@@ -132,7 +136,7 @@ class ForwardModel:
                 step = self.learning_rate * value / len(active)
                 if event in weights:
                     weights[event] += step
-                elif abs(step) >= self.weight_floor:
+                elif abs(value) >= self.surprise_floor:
                     weights[event] = step
                     self._new_weights += 1
         if self.capacity and self._new_weights > self.capacity:
@@ -151,13 +155,14 @@ class ForwardModel:
                 kept = {
                     event: weight * fade for event, weight in weights.items() if abs(weight * fade) >= self.weight_floor
                 }
-                if kept:
+                if kept or idle <= self.idle_grace_nights:
                     tried[part] = kept
                 else:
                     del tried[part]
                     self.last_met.pop((cue, part), None)
             if not tried:
                 del self.rows[cue]
+        self._drop_longest_unmet()
         self.night += 1
         return {"forward_weights": self.size(), "forward_forgotten": before - self.size()}
 
@@ -173,6 +178,17 @@ class ForwardModel:
         for _weight, cue, part, event in weakest[:excess]:
             del self.rows[cue][part][event]
 
+    def _drop_longest_unmet(self) -> None:
+        excess = len(self.last_met) - int(self.capacity or 0)
+        if not self.capacity or excess <= 0:
+            return
+        empty = [row for row in self.last_met if not self.rows[row[0]][row[1]]]
+        for cue, part in sorted(empty, key=lambda row: (self.last_met[row], row))[:excess]:
+            del self.rows[cue][part]
+            del self.last_met[cue, part]
+            if not self.rows[cue]:
+                del self.rows[cue]
+
     def size(self) -> int:
         return sum(len(weights) for tried in self.rows.values() for weights in tried.values())
 
@@ -187,12 +203,15 @@ class ForwardModel:
 
     @classmethod
     def from_dict(cls, data: Optional[Dict[str, Any]]) -> "ForwardModel":
-        """A save from before the model existed gives an empty one."""
+        """``None``, a save from before the model existed, gives an empty one."""
         model = cls()
-        data = data or {}
-        model.night = int(data.get("night", 0))
-        for cue, part, met, weights in data.get("rows", ()):
+        if data is None:
+            return model
+        model.night = int(data["night"])
+        for cue, part, met, weights in data["rows"]:
             row = {str(event): float(weight) for event, weight in weights.items()}
+            if not all(map(math.isfinite, row.values())):
+                raise ValueError("a weight is not finite")
             model.rows.setdefault(str(cue), {})[str(part)] = row
             model.last_met[str(cue), str(part)] = int(met)
         return model

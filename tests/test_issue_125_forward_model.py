@@ -3,6 +3,7 @@
 The causes in these worlds are known to the test only. The agent gets a context, an executed act and an outcome.
 """
 
+import math
 import random
 import sys
 from pathlib import Path
@@ -117,7 +118,42 @@ def test_a_rare_lesson_adds_up_in_a_rich_context(cues):
     for _ in range(30):  # one lesson a night
         model.learn_change(context, "press", context + ["lamp"])
         model.close_night()
-    assert model.predict(context, "press")["lamp"] > 0.9
+    assert 1.001 > model.predict(context, "press")["lamp"] > 0.9
+
+
+def test_a_small_outcome_is_learned_among_many_cues():
+    model, context = ForwardModel(), [f"cue:{index}" for index in range(13)]
+    for _ in range(30):  # one lesson a night
+        model.learn_outcome(context, "press", 0.05)
+        model.close_night()
+    assert model.predict(context, "press")[OUTCOME] > 0.045
+
+
+def test_an_act_that_did_nothing_counts_as_tried_after_the_night():
+    """Three acts changed nothing in the cage. The lamp comes with the fourth one."""
+    slept, awake = ForwardModel(), ForwardModel()
+    for model in (slept, awake):
+        for act in ("wait", "groom", "eat"):
+            model.learn_change(["cage"], act, ["cage"])
+        if model is slept:
+            model.close_night()
+        for _ in range(30):
+            model.learn_change(["cage"], "press", ["cage", "lamp"])
+    share = slept.attribution(["cage"], "press", {"lamp": 1.0})["lamp"]
+    assert share == awake.attribution(["cage"], "press", {"lamp": 1.0})["lamp"] > 0.35
+
+
+def test_a_row_without_weights_goes_when_it_is_not_met():
+    model = ForwardModel()
+    model.capacity = 6
+    for night in range(4):
+        model.learn_change([f"spark:{night}"], "press", [f"spark:{night}"])
+        model.close_night()
+        assert len(model.last_met) == min(6, 2 * night + 2)
+    assert "spark:0" not in model.rows
+    for _ in range(4):
+        model.close_night()
+    assert model.rows == {} and model.last_met == {}
 
 
 def test_cues_that_never_repeat_do_not_pile_up():
@@ -150,7 +186,8 @@ def test_the_only_act_an_agent_knows_is_still_an_act():
 def test_a_faint_trace_is_not_a_claim():
     model = ForwardModel()
     model.rows = {"cage": {"press": {"lamp": 0.02}}}
-    assert 0.0 < model.attribution(["cage"], "press", {"lamp": 1.0})["lamp"] < 0.2
+    assert model.parts(["cage"], "press", ["lamp"])["lamp"] == pytest.approx((0.01, 0.01))
+    assert model.attribution(["cage"], "press", {"lamp": 1.0})["lamp"] == pytest.approx(0.01 / 0.07)
 
 
 def test_a_cue_counts_once_however_often_it_is_named():
@@ -164,10 +201,10 @@ def test_a_cue_counts_once_however_often_it_is_named():
 
 def test_a_small_error_makes_no_new_connection():
     model = ForwardModel()
-    model.rows = {"cage": {"": {"lamp": 0.02}}}
+    model.rows = {"cage": {"": {"lamp": 0.01}}}
     model.learn_change(["cage", "bell"], "wait", ["cage", "bell"])
     assert model.rows["bell"] == {"": {}, "wait": {}}
-    assert 0.0 < model.rows["cage"][""]["lamp"] < 0.02
+    assert 0.0 < model.rows["cage"][""]["lamp"] < 0.01
 
 
 def test_what_followed_says_nothing_about_the_outcome():
@@ -193,13 +230,13 @@ def test_unused_rows_fade_and_go_and_used_ones_stay():
     for _ in range(10):
         model.learn_change(["old"], "press", ["lamp"])
     before = model.rows["old"]["press"]["lamp"]
-    for night in range(40):
+    for night in range(60):
         model.learn_change(["cage"], "press", ["cage", "bell"])
         model.close_night()
         if night == model.idle_grace_nights:
             assert model.rows["old"]["press"]["lamp"] == before
     assert set(model.rows) == {"cage"}
-    assert model.last_met == {("cage", ""): 39, ("cage", "press"): 39}
+    assert model.last_met == {("cage", ""): 59, ("cage", "press"): 59}
     assert model.rows["cage"]["press"]["bell"] > 0.3
 
 
@@ -278,6 +315,18 @@ def test_the_copy_is_of_the_act_the_body_did():
     commit(agent, "press", ["cage"], 1.0, decided_action="wait", overridden=True, override_source="reflex")
     agent.sleep(cycles=1)
     assert set(agent.forward_model.rows["cage"]) == {"", "press"}
+
+
+def test_a_rating_under_another_name_does_not_move_the_act():
+    agent = build()
+    commit(agent, "press", ["cage"])
+    commit(agent, "wait", ["cage", "lamp"])
+    rated = agent.hippocampus.experiences[0]
+    agent.apply_feedback_to_last_experience(0.5, episode_id=rated.episode_id, action_id="groom")
+    assert rated.replay_action_id == "groom"
+    agent.sleep(cycles=1)
+    learned = agent.forward_model.rows["cage"]
+    assert "groom" not in learned and learned["press"]["lamp"] > 0.0 and learned["press"][OUTCOME] > 0.0
 
 
 def test_what_the_body_did_is_claimed_and_not_what_was_decided():
@@ -469,13 +518,20 @@ def test_an_older_save_gives_an_empty_model(tmp_path):
         lived.forward_model.close_night()
 
 
-@pytest.mark.parametrize("section", [[], {"night": None}, {"rows": [["cage", "press", 0, [1, 2]]]}, {"rows": [1]}])
+BROKEN_SECTIONS = [
+    [], 0, "", False, "text", {}, {"night": 1}, {"night": None, "rows": []}, {"night": math.inf, "rows": []},
+    {"night": 1, "rows": [1]}, {"night": 1, "rows": [["cage", "press", 0, [1, 2]]]},
+    {"night": 1, "rows": [["cage", "press", math.inf, {}]]}, {"night": 1, "rows": [["cage", "press", 0, {"lamp": math.nan}]]},
+]
+
+
+@pytest.mark.parametrize("section", BROKEN_SECTIONS, ids=repr)
 def test_a_broken_section_is_refused_before_anything_is_loaded(tmp_path, section):
     lived = build()
     lamp_day(lived)
     path = save(lived, tmp_path)
     state = read_agent_state(path)
-    state["forward_model"] = section or "text"
+    state["forward_model"] = section
     write_agent_state(path, state)
     fresh = build()
     with pytest.raises(StateFormatError):

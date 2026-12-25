@@ -158,7 +158,7 @@ def colony(args) -> dict:
         shuffle_efference_copy(args.seed)
     animal_class = bench.ChinchillaAgent
     commit = animal_class.commit_executed_transition
-    lines, last = [], {}
+    lines, last, models = [], {}, {}
     shares, acts, sources, uncertainty, taught = defaultdict(list), Counter(), Counter(), [], Counter()
 
     def logged(self, action, reward=None, **kwargs):
@@ -176,7 +176,8 @@ def colony(args) -> dict:
         if previous is not None:
             share = dict(getattr(self, "last_self_attribution", {}))
             lines.append(json.dumps([previous, context, share], sort_keys=True))
-            nights = getattr(getattr(self, "forward_model", None), "night", 0)
+            model = models[self.agent_id] = getattr(self, "forward_model", None)
+            nights = getattr(model, "night", 0)
             taught[nights > 0] += 1
             for event, value in share.items():
                 truth = cause(previous["context"], context, event)
@@ -200,7 +201,9 @@ def colony(args) -> dict:
     return {
         "seed": args.seed, "animals": args.animals, "minutes": args.minutes,
         **{key: row.get(key) for key in ("digest", "births", "deaths", "mean_stress")},
-        "transitions": len(lines), "after_first_night": taught[True], "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
+        "transitions": len(lines), "after_first_night": taught[True],
+        "log_sha256": hashlib.sha256("\n".join(lines).encode()).hexdigest(),
+        "largest_model": max((model.size() for model in models.values() if model is not None), default=0),
         "attribution": {name: [mean(values), len(values)] for name, values in sorted(shares.items())},
         "acts": {name: round(count / total, 4) for name, count in acts.most_common()},
         "chosen_by": {name: round(count / total, 4) for name, count in sources.most_common()},

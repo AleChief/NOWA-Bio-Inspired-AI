@@ -40,7 +40,7 @@ def _validate_agent_containers(agent_state):
             raise StateFormatError(f"agent state field {key} must be {kind}")
     try:
         ForwardModel.from_dict(agent_state.get("forward_model"))
-    except (AttributeError, TypeError, ValueError) as error:
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as error:
         raise StateFormatError("agent state field forward_model is malformed") from error
 
 
