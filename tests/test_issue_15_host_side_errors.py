@@ -312,6 +312,7 @@ def test_an_error_inside_the_context_of_the_host_is_not_called_again(production,
 @pytest.mark.parametrize("context, seen", [
     (lambda agent, signals, swarm, step: ["rain"], ["rain"]),
     (lambda agent: "rain", ["rain"]),
+    (lambda agent: "", []),
     (lambda agent_id: ["cage:" + agent_id], ["cage:a0"]),
     (lambda: ("rain", "wind"), ["rain", "wind"]),
 ])
@@ -759,6 +760,43 @@ def test_a_field_that_is_nan_in_a_save_counts_as_not_saved(tmp_path, part, field
     assert loaded[0] == loaded[1] < 1.0
 
 
+@pytest.mark.parametrize("path", [
+    "affective_persistence.decay_rate_range", "conflict_arbitration.error_history_window",
+    "conflict_arbitration.recent_failures", "emotional_stability.history.background_anxiety",
+    "emotional_stability.history.baseline_buffer", "emotional_stability.history.dominant_intensity",
+    "emotional_stability.history.neuromodulators.cortisol", "hippocampus_decision.novelty_history",
+    "labile_layer.config.replay_priority_weights", "plasticity_config.replay_priority_weights",
+    "sleep_manager.replay_priority_weights", "value_layer.alpha_effective_trajectory",
+])
+def test_a_list_with_a_nan_in_a_save_counts_as_not_saved(tmp_path, path):
+    """A sample of NaN was read as the largest one, and a weight of NaN stayed for life."""
+    saved, (*parents, field), loaded = _save(_lived(), tmp_path), path.split("."), []
+
+    def part_of(file):
+        state = read_agent_state(file)
+        return state, functools.reduce(dict.__getitem__, parents, state)
+
+    for spoil in (True, False):
+        state, part = part_of(saved)
+        numbers = part.pop(field)
+        if spoil:
+            part[field] = [*numbers, math.nan][-max(1, len(numbers)):]
+        write_agent_state(str(tmp_path / "changed.nowa"), state)
+        again = _save(_load(str(tmp_path / "changed.nowa"), tmp_path), tmp_path, "again.nowa")
+        loaded.append(part_of(again)[1][field])
+    assert loaded[0] == loaded[1] and "nan" not in repr(loaded[0])
+
+
+def test_a_learned_value_that_is_nan_in_a_save_is_not_learned_and_the_others_stay(tmp_path):
+    """It stayed NaN for life: every update of the value starts from the value it has."""
+    agent = _lived()
+    lost, *kept = agent.value_layer.values
+    agent.value_layer.values[lost] = math.nan
+    loaded = _load(_save(agent, tmp_path), tmp_path).value_layer
+    assert dict(loaded.values) == {key: agent.value_layer.values[key] for key in kept} and kept
+    assert loaded._get_value(lost) == 0.0
+
+
 def test_an_episode_keeps_its_nan_and_the_agent_sleeps_with_it(tmp_path):
     agent = _lived()
     agent.hippocampus.experiences[0].replay_salience = math.nan
@@ -876,3 +914,4 @@ def test_a_context_the_host_gives_as_one_string_is_one_event():
     swarm = _swarm()
     assert swarm._resolve_context_events("a0", None, {"a0": "food"}) == ["food"]
     assert swarm._resolve_context_events("a0", None, {"a0": ["food", "wheel"]}) == ["food", "wheel"]
+    assert swarm._resolve_context_events("a0", None, {"a0": ""}) == []

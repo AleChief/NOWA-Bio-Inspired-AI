@@ -62,7 +62,7 @@ Two inputs are not reported. The strength of an impulse or a trace that is `NaN`
 | Evidence for a hypothesis, the success of an external action; also text, `None` or not named | The belief stays | No evidence, no revision |
 | The prior of a hypothesis, also `None` or text | `0.5` | As likely as not |
 | The predicted reward of an external action, also `None` or text | `0` | Nothing was expected |
-| The context of a step that is `None` | Empty | Nothing was sensed |
+| The context of a step that is `None` or an empty string | Empty | Nothing was sensed |
 
 ## 4. The order
 

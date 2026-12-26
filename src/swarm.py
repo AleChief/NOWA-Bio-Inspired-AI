@@ -381,7 +381,7 @@ class SwarmEnvironment:
                 args = (agent_id,)
             values = fn(*args)
             if isinstance(values, str):
-                return [values]
+                return [values] if values else []
             if values is not None:
                 return [str(item) for item in values]
         except Exception:

@@ -1053,10 +1053,12 @@ class Agent:
 
     @staticmethod
     def _read_context(context_events) -> list:
-        """The events of a context. ``None`` is nothing sensed, a bare string is one event and not its letters."""
+        """The events of a context. ``None`` and ``""`` are nothing sensed, another bare string is one event."""
         if context_events is None:
             return []
-        return [context_events] if isinstance(context_events, str) else list(context_events)
+        if isinstance(context_events, str):
+            return [context_events] if context_events else []
+        return list(context_events)
 
     def _coerce_step_reward(self, reward):
         """Return (reward, outcome_known).

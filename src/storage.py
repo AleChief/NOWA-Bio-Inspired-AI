@@ -64,18 +64,28 @@ def write_agent_state(path, state) -> None:
     )
 
 
+def _is_unknown_number(value) -> bool:
+    """NaN, or a list with a NaN in it: a pair of a name and its number, the weights, a window of samples."""
+    if isinstance(value, (list, tuple)):
+        return any(isinstance(item, float) and item != item for item in value)
+    return isinstance(value, float) and value != value
+
+
 def _drop_unknown_numbers(state) -> None:
     """Take every field that is NaN out of a loaded state, as if an older save did not have it yet.
 
-    The right value is unknown, and the clamps of the core make the largest one of a NaN. Only dictionaries are
-    changed: an episode or a pattern keeps its NaN, and the sleep reads that as unknown.
+    The right value is unknown, and the clamps of the core make the largest one of a NaN. A list of numbers goes as
+    a whole: a weight means nothing without its place, and a window of samples fills again. Only dictionaries and
+    lists are changed: an episode or a pattern keeps its NaN, and the sleep reads that as unknown.
     """
     if isinstance(state, dict):
-        for key in [key for key, value in state.items() if isinstance(value, float) and value != value]:
+        for key in [key for key, value in state.items() if _is_unknown_number(value)]:
             del state[key]
         for value in state.values():
             _drop_unknown_numbers(value)
     elif isinstance(state, (list, tuple)):
+        if isinstance(state, list):
+            state[:] = [value for value in state if not _is_unknown_number(value)]
         for value in state:
             _drop_unknown_numbers(value)
 

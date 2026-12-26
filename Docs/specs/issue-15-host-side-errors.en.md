@@ -32,7 +32,7 @@ Healthy work does not change: the save file is the same to the byte (section 3 o
 - A damaged part does not stop the others when loading, as before. Now the log names it. An older save that does not have the part yet is no error and leaves no record.
 - A save whose episodes, patterns, list of actions or model of the own acts are malformed is still refused as a whole, before anything is loaded.
 - A `NaN` in a save is visible now: one record when saving and one when loading. The strict mode does not refuse the save: the agent of the user is in the file.
-- A field of the agent that is `NaN` counts as not saved, as in an older save that does not have the field. Before, the clamps made the largest value of it: a cortisol that was `NaN` came back as `1`. An episode and a cortical pattern keep their `NaN`; the sleep reads it as unknown.
+- A field of the agent that is `NaN` counts as not saved, as in an older save that does not have the field. Before, the clamps made the largest value of it: a cortisol that was `NaN` came back as `1`. A list with a `NaN` in it counts as not saved as a whole: a weight means nothing without its place, and a window of samples fills again. A learned value that is `NaN` is lost alone, and the others stay. An episode and a cortical pattern keep their `NaN`; the sleep reads it as unknown.
 
 **Swarm**
 

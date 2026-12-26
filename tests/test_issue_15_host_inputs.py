@@ -472,8 +472,9 @@ def test_the_warning_names_the_input_and_what_is_used_instead(production, caplog
 
 @pytest.mark.parametrize(
     "given, sensed",
-    [(lambda: None, []), (lambda: "food", ["food"]), (lambda: iter(["x", "y"]), ["x", "y"])],
-    ids=["None is nothing sensed", "a string is one event", "an iterator is read once"],
+    [(lambda: None, []), (lambda: "", []), (lambda: "food", ["food"]), (lambda: iter(["x", "y"]), ["x", "y"])],
+    ids=["None is nothing sensed", "an empty string is nothing sensed", "a string is one event",
+         "an iterator is read once"],
 )
 def test_a_context_means_the_same_in_every_call(clock, given, sensed):
     left, right = _lived(), _lived()
