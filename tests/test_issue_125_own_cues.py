@@ -127,6 +127,14 @@ def test_an_episode_that_is_not_of_the_last_act_says_nothing():
     assert agent.cue_novelty(MINE) == agent.cue_novelty(MINE, may_be_older=True) == STRANGE
 
 
+@pytest.mark.parametrize("attenuate", [True, False])
+def test_no_cue_is_no_news(attenuate):
+    agent = lived(attenuate)
+    commit(agent, "press")
+    for nothing in (None, ""):
+        assert agent.cue_novelty(nothing) == agent.cue_novelty(nothing, may_be_older=True) == 0.0
+
+
 def test_a_cue_need_not_be_a_string():
     agent = lived()
     commit(agent, "press", ["cage", 7])

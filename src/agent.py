@@ -4287,10 +4287,12 @@ class Agent:
         a trace or a scent on the body, by every act the agent knows: could any of them have left it? The share comes
         from the forward model alone, so nothing here can tell whose the cue really is.
 
-        A cue that was there before that act is no news, ``0``. The context before it is that of the last episode, or
-        ``context_events``, to ask about another scene. With ``PlasticityConfig.attenuate_own_cues`` off, the default,
-        every cue that has come is as new as a stranger.
+        ``None`` and ``""`` are no cue, and a cue that was there before that act is no news: ``0``. The context before
+        it is that of the last episode, or ``context_events``, to ask about another scene. With
+        ``PlasticityConfig.attenuate_own_cues`` off, the default, every cue that has come is as new as a stranger.
         """
+        if cue is None or cue == "":
+            return 0.0
         try:
             cue, last = str(cue), self._last_episode()
             if context_events is None:

@@ -7,6 +7,7 @@ cue is its own.
 
 import ast
 import json
+import os
 import random
 import subprocess
 import sys
@@ -164,17 +165,17 @@ def test_only_after_a_night_the_own_sound_is_less_new(cues):
 
 
 @pytest.mark.parametrize("scents", [("x", "y"), ("y", "x")])
-def test_the_mark_of_the_own_scent_is_less_new_than_a_changed_or_a_foreign_one(scents):
+def test_the_mark_of_the_own_scent_is_less_new_than_one_met_as_often_or_never(scents):
     me = animal()
     day(me, [mirror.SCENT + scent for scent in scents])
     me.sleep(cycles=1)
     bout(me, "sleep", ["zone:floor"])
     new = {}
-    for scent in (None, scents[0], scents[0] + "+", scents[1]):
+    for scent in (None, *scents, scents[0] + "+"):
         me.put_mark(scent)
         new[scent] = me._compute_novelty()
-    sham, own, changed, other = new.values()
-    assert sham == 0.0 < own < 0.5 * STRANGE < other < changed == STRANGE
+    sham, own, met_as_often, never_met = new.values()
+    assert sham == 0.0 < own < 0.5 * STRANGE < met_as_often < never_met == STRANGE  # a like name does not help
 
 
 def test_the_novelty_of_the_moment_is_that_of_the_newest_cue():
@@ -235,6 +236,7 @@ def test_no_reaction_reads_whose_cue_it_is():
         if isinstance(node, ast.Attribute) and node.attr in ("leaves", "scent_signature", "agent_id")
     }
     assert readers == {"__init__", "_record_executed_action"}
+    assert "CHANGED" not in {node.id for node in ast.walk(listener) if isinstance(node, ast.Name)}
 
 
 def bench(*options):
@@ -256,10 +258,129 @@ def test_the_bench_marks_before_the_first_lesson():
 
 
 @pytest.mark.parametrize("what, condition, weakened", [
-    ("own", "on", True), ("own", "off", False), ("changed", "on", False),
+    ("own", "on", True), ("own", "off", False), ("changed", "on", True),
 ])
 def test_the_bench_marks_after_the_first_lesson(what, condition, weakened):
     nights, mark = bench("--minutes=30", f"--mark={what}", f"--condition={condition}")
     assert nights >= 1 and (mark["what"], mark["when"], mark["marked"]) == (what, "after", 2)
     assert (mark["new"] < STRANGE) is weakened
     assert mark["groom"] < mark["choices"]
+
+
+SPY = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import bench_issue_125, bench_issue_125_mirror as mirror
+marks, shuffled, put = [], [], mirror.Listener.put_mark
+mirror.Listener.put_mark = lambda me, scent: marks.append([me.scent_signature, me.leaves, scent]) or put(me, scent)
+bench_issue_125.shuffle_efference_copy = shuffled.append
+mirror.run(1, 2, float(sys.argv[2]), sys.argv[3], "other", "before")
+print(json.dumps([marks, shuffled]))
+"""
+
+
+def test_the_controls_do_what_they_say():
+    def spy(minutes, condition):
+        call = [sys.executable, "-c", SPY, str(ROOT / "tools"), minutes, condition]
+        env = {**os.environ, "PYTHONHASHSEED": "0"}
+        return json.loads(subprocess.run(call, capture_output=True, text=True, check=True, env=env).stdout)
+
+    marks, shuffled = spy("26", "swapped")  # two animals, so the partner leaves the signature of this one
+    assert marks and all(mark == signature != leaves for signature, leaves, mark in marks) and shuffled == []
+    assert spy("0.1", "shuffled") == [[], [1]]
+
+
+# --- the changed scent -------------------------------------------------------------------------------------------
+
+
+def test_the_lots_know_how_often_two_scents_were_met_and_no_act():
+    lots, draws = mirror.Lots(5, "me"), random.Random("5 me changed scent")
+    fell = []
+    for met_own, met_changed in [(0, 0), (1, 0), (3, 3), (4, 2), (2, 3)] * 40:
+        drawn = draws.random() < mirror.CHANCE  # a number is drawn also if nothing is owed
+        fell.append(lots.falls(met_own, met_changed))
+        assert fell[-1] is (drawn and met_changed < met_own)
+    assert 0 < sum(fell) < 80  # of the 80 that were owed
+    first = {mirror.Lots(seed, who).rng.random() for seed in (5, 6) for who in ("me", "you")}
+    assert len(first) == 4  # every animal of every seed has its own
+
+
+@pytest.mark.parametrize("met", [(0, 9), (9, 0)])
+def test_after_the_mark_the_lots_keep_their_pace_whatever_is_met(met):
+    lots, draws = mirror.Lots(5, "me"), random.Random("5 me changed scent")
+    fell = [lots.falls(1, 0) for _ in range(20)] + [lots.falls(1, 1) for _ in range(60)]
+    lots.keep_pace()
+    numbers = [draws.random() for _ in range(480)][80:]
+    assert [lots.falls(*met) for _ in range(400)] == [number < sum(fell) / 80 for number in numbers]
+    unused = mirror.Lots(5, "me")
+    unused.keep_pace()
+    assert not unused.falls(1, 0)
+
+
+LIFE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import bench_issue_125_mirror as mirror
+life, fell, laid, marked, paces = [], [], [], [], []
+def spy(cls, name, before):
+    call = getattr(cls, name)
+    def spied(*args, **kwargs):
+        before(*args, **kwargs)
+        return call(*args, **kwargs)
+    setattr(cls, name, spied)
+def opens(me, **bout):
+    if not marked:
+        life.append([me.agent_id, me.sim_time, bout["executed"], bout["novelty"], bout["context_events"]])
+spy(mirror.Listener, "_record_executed_action", opens)
+spy(mirror.Listener, "put_mark", lambda me, scent: marked.append(me.agent_id))
+spy(mirror.Lots, "keep_pace", lambda lots: paces.append([len(marked), sum(lots.fallen) / len(lots.fallen)]))
+spy(mirror.Traces, "leave", lambda traces, zone, scent, when: laid.append(scent) if scent.endswith("+") else None)
+falls = mirror.Lots.falls
+mirror.Lots.falls = lambda *args: fell.append(falls(*args)) or fell[-1]
+row = mirror.run(101, 2, 27.0, sys.argv[2], sys.argv[3])
+print(json.dumps([life, [len(fell), sum(fell), len(laid)], marked, row, paces]))
+"""
+
+
+@pytest.fixture(scope="module")
+def lives():
+    """One seed with every mark, and with the signatures exchanged."""
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+    runs = {
+        kind: subprocess.Popen([sys.executable, "-c", LIFE, str(ROOT / "tools"), *kind], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, env=env)
+        for kind in [("on", mark) for mark in mirror.MARKS] + [("swapped", "sham")]
+    }
+    return {kind: json.loads(run.communicate()[0]) for kind, run in runs.items()}
+
+
+def test_the_changed_scent_is_met_as_often_as_the_own_one(lives):
+    for _life, _lots, marked, row, _paces in lives.values():
+        met = row["mark"]["met"]
+        assert len(marked) == len(met["own"]) == len(met["changed"]) == 2 and min(met["own"]) >= 2
+        assert all(abs(own - changed) <= 1 for own, changed in zip(met["own"], met["changed"]))
+
+
+def test_the_changed_scent_does_not_follow_the_acts(lives):
+    for _life, (drawn, fell, laid), _marked, row, _paces in lives.values():
+        assert drawn == row["bouts"]  # one lot at the end of every bout, whatever the act was
+        assert laid == fell > 0  # and nothing but the lot lays the scent
+        after = {what: marking / count for what, (marking, count) in row["mark"]["after_marking"].items()}
+        assert after["changed"] < 0.5 < after["own"]
+
+
+def test_from_its_mark_on_the_changed_scent_keeps_its_pace(lives):
+    for _life, _lots, _marked, _row, paces in lives.values():
+        assert [marked for marked, _pace in paces] == [0, 1]  # each animal, at its own mark
+        assert paces[0] == lives["on", "sham"][4][0] and 0.0 < paces[0][1] < mirror.CHANCE
+
+
+def test_until_the_mark_the_runs_of_a_seed_are_the_same(lives):
+    sham, *others = (lives["on", mark] for mark in mirror.MARKS)
+    assert len(sham[0]) > 50 and any(cue.startswith(mirror.SCENT) and cue.endswith("+") for bout in sham[0]
+                                     for cue in bout[-1])
+    for other in others:
+        assert other[0] == sham[0] and other[2][0] == sham[2][0]
+        assert [met[0] for met in other[3]["mark"]["met"].values()] == [
+            met[0] for met in sham[3]["mark"]["met"].values()
+        ]
