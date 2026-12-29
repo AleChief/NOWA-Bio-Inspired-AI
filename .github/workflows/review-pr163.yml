@@ -1,0 +1,21 @@
+name: review-pr163
+on:
+  push:
+    branches: [ci/review-pr163]
+permissions:
+  contents: read
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["tests/test_[a-h]*.py", "tests/test_i*.py", "tests/test_[j-z]*.py", "Demo tools"]
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -q -r requirements-dev.txt
+      - env: {SDL_VIDEODRIVER: dummy, SDL_AUDIODRIVER: dummy}
+        run: python -m pytest -q -rf ${{ matrix.part }}
